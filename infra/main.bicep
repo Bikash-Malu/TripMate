@@ -1,0 +1,436 @@
+// TripMate AI: everything Phase 1 needs on Azure, in one resource group.
+//
+//   App Service (API) -> Azure SQL, Blob Storage, Key Vault, Communication Services (email), Application Insights
+//   Static Web App    -> the React site
+//
+// The API reaches Blob Storage, Key Vault and Communication Services with its managed identity, so no storage key or
+// email password exists anywhere. Secrets (database password, JWT key, Gemini key) live in Key Vault and the app reads
+// them through Key Vault references.
+//
+// Deploy:  az deployment group create -g tripmate-rg-3022003 -f infra/main.bicep -p infra/main.bicepparam
+// See docs/Azure-Deployment.md for the full steps.
+
+targetScope = 'resourceGroup'
+
+@description('Short name every resource starts with.')
+param appName string = 'tripmate'
+
+@description('Ends every resource name, so names are unique across Azure.')
+param uniqueSuffix string = '3022003'
+
+@description('Azure region for the resources.')
+param location string = resourceGroup().location
+
+@description('Static Web Apps are only offered in a few regions.')
+@allowed(['westus2', 'centralus', 'eastus2', 'westeurope', 'eastasia'])
+param staticWebAppLocation string = 'eastasia'
+
+@description('Where Communication Services keeps its data.')
+@allowed(['Africa', 'Asia Pacific', 'Australia', 'Brazil', 'Canada', 'Europe', 'France', 'Germany', 'India', 'Japan', 'Korea', 'Norway', 'Switzerland', 'UAE', 'UK', 'United States'])
+param communicationDataLocation string = 'India'
+
+@description('App Service size. B1 is the cheapest that supports Always On.')
+@allowed(['B1', 'B2', 'P0v3', 'P1v3'])
+param appServiceSku string = 'B1'
+
+@description('SQL database size (S0 = 10 DTU).')
+@allowed(['Basic', 'S0', 'S1'])
+param sqlSku string = 'S0'
+
+@description('SQL administrator sign-in name.')
+param sqlAdminLogin string = 'tripmateadmin'
+
+@secure()
+@description('SQL administrator password (at least 12 characters, mixed case, a number and a symbol).')
+param sqlAdminPassword string
+
+@secure()
+@description('Signs access tokens. At least 32 characters.')
+param jwtSigningKey string
+
+@secure()
+@description('Google Gemini API key for the itinerary and assistant.')
+param geminiApiKey string
+
+@description('Who gets alert emails (errors, slow responses, downtime). Leave empty for none.')
+param alertEmail string = ''
+
+@description('Your own domain for the site (https://app.example.com), allowed by CORS in addition to the Static Web App address. Optional.')
+param customFrontendOrigin string = ''
+
+// ---- names (human readable, each ending in the suffix) ----
+var logAnalyticsName = '${appName}-logs-${uniqueSuffix}'
+var appInsightsName = '${appName}-insights-${uniqueSuffix}'
+var storageName = '${appName}storage${uniqueSuffix}' // storage names allow only lowercase letters and digits
+var keyVaultName = '${appName}-kv-${uniqueSuffix}'
+var sqlServerName = '${appName}-sql-${uniqueSuffix}'
+var sqlDatabaseName = '${appName}-db-${uniqueSuffix}'
+var planName = '${appName}-plan-${uniqueSuffix}'
+var webAppName = '${appName}-api-${uniqueSuffix}'
+var staticWebAppName = '${appName}-web-${uniqueSuffix}'
+var emailServiceName = '${appName}-email-${uniqueSuffix}'
+var communicationName = '${appName}-comms-${uniqueSuffix}'
+var actionGroupName = '${appName}-alerts-${uniqueSuffix}'
+
+// Built-in role ids.
+var keyVaultSecretsUserRole = '4633458b-17de-408a-b874-0445c86b69e6'
+var storageBlobDataContributorRole = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+var communicationEmailOwnerRole = '09976791-48a7-449e-bb21-39d1a415f350'
+
+// ---- monitoring ----
+resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
+  name: logAnalyticsName
+  location: location
+  properties: {
+    sku: { name: 'PerGB2018' }
+    retentionInDays: 30
+  }
+}
+
+resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
+  name: appInsightsName
+  location: location
+  kind: 'web'
+  properties: {
+    Application_Type: 'web'
+    WorkspaceResourceId: logAnalytics.id
+  }
+}
+
+// ---- file storage (photos and trip documents) ----
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: storageName
+  location: location
+  kind: 'StorageV2'
+  sku: { name: 'Standard_LRS' }
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+    allowBlobPublicAccess: false
+    allowSharedKeyAccess: false // sign-in with Entra ID (managed identity) only
+  }
+}
+
+resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
+  parent: storage
+  name: 'default'
+  properties: {
+    deleteRetentionPolicy: { enabled: true, days: 7 } // a deleted file can be recovered for a week
+  }
+}
+
+resource uploadsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+  parent: blobService
+  name: 'uploads'
+  properties: { publicAccess: 'None' }
+}
+
+// ---- database ----
+resource sqlServer 'Microsoft.Sql/servers@2023-08-01' = {
+  name: sqlServerName
+  location: location
+  properties: {
+    administratorLogin: sqlAdminLogin
+    administratorLoginPassword: sqlAdminPassword
+    minimalTlsVersion: '1.2'
+    publicNetworkAccess: 'Enabled'
+  }
+}
+
+resource sqlDatabase 'Microsoft.Sql/servers/databases@2023-08-01' = {
+  parent: sqlServer
+  name: sqlDatabaseName
+  location: location
+  sku: { name: sqlSku }
+}
+
+// Lets Azure services (the web app, and pipeline runners) connect. Tighten with a private endpoint later.
+resource allowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01' = {
+  parent: sqlServer
+  name: 'AllowAzureServices'
+  properties: { startIpAddress: '0.0.0.0', endIpAddress: '0.0.0.0' }
+}
+
+// ---- email (Azure Communication Services, with an Azure-managed sending domain) ----
+resource emailService 'Microsoft.Communication/emailServices@2023-04-01' = {
+  name: emailServiceName
+  location: 'global'
+  properties: { dataLocation: communicationDataLocation }
+}
+
+resource emailDomain 'Microsoft.Communication/emailServices/domains@2023-04-01' = {
+  parent: emailService
+  name: 'AzureManagedDomain'
+  location: 'global'
+  properties: { domainManagement: 'AzureManaged' }
+}
+
+resource communication 'Microsoft.Communication/communicationServices@2023-04-01' = {
+  name: communicationName
+  location: 'global'
+  properties: {
+    dataLocation: communicationDataLocation
+    linkedDomains: [emailDomain.id]
+  }
+}
+
+// ---- site ----
+resource staticWebApp 'Microsoft.Web/staticSites@2023-12-01' = {
+  name: staticWebAppName
+  location: staticWebAppLocation
+  sku: { name: 'Free', tier: 'Free' }
+  properties: {}
+}
+
+// ---- secrets ----
+resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
+  name: keyVaultName
+  location: location
+  properties: {
+    tenantId: subscription().tenantId
+    sku: { family: 'A', name: 'standard' }
+    enableRbacAuthorization: true
+    enableSoftDelete: true
+    softDeleteRetentionInDays: 7
+  }
+}
+
+resource sqlConnectionSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: keyVault
+  name: 'sql-connection-string'
+  properties: {
+    value: 'Server=tcp:${sqlServer.properties.fullyQualifiedDomainName},1433;Database=${sqlDatabaseName};User ID=${sqlAdminLogin};Password=${sqlAdminPassword};Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;MultipleActiveResultSets=True'
+  }
+}
+
+resource jwtSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: keyVault
+  name: 'jwt-signing-key'
+  properties: { value: jwtSigningKey }
+}
+
+resource geminiSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
+  parent: keyVault
+  name: 'gemini-api-key'
+  properties: { value: geminiApiKey }
+}
+
+// ---- API ----
+resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
+  name: planName
+  location: location
+  kind: 'linux'
+  sku: { name: appServiceSku }
+  properties: { reserved: true }
+}
+
+var siteOrigin = 'https://${staticWebApp.properties.defaultHostname}'
+var corsSettings = concat(
+  [{ name: 'Cors__AllowedOrigins__0', value: siteOrigin }],
+  empty(customFrontendOrigin) ? [] : [{ name: 'Cors__AllowedOrigins__1', value: customFrontendOrigin }]
+)
+
+var baseSettings = [
+  { name: 'ASPNETCORE_ENVIRONMENT', value: 'Production' }
+  { name: 'ASPNETCORE_FORWARDEDHEADERS_ENABLED', value: 'true' } // real client IP and https behind the Azure front end
+  { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.properties.ConnectionString }
+  { name: 'ConnectionStrings__DefaultConnection', value: '@Microsoft.KeyVault(SecretUri=${sqlConnectionSecret.properties.secretUri})' }
+  { name: 'Jwt__SigningKey', value: '@Microsoft.KeyVault(SecretUri=${jwtSecret.properties.secretUri})' }
+  { name: 'Gemini__ApiKey', value: '@Microsoft.KeyVault(SecretUri=${geminiSecret.properties.secretUri})' }
+  { name: 'Frontend__BaseUrl', value: empty(customFrontendOrigin) ? siteOrigin : customFrontendOrigin } // links in emails
+  // The site and the API are on different Azure domains, so the refresh cookie must be allowed across sites.
+  { name: 'Auth__RefreshCookieSameSite', value: 'None' }
+  { name: 'Storage__BlobServiceUri', value: storage.properties.primaryEndpoints.blob }
+  { name: 'Storage__Container', value: uploadsContainer.name }
+  { name: 'Email__Acs__Endpoint', value: 'https://${communication.properties.hostName}' }
+  { name: 'Email__Acs__FromAddress', value: 'DoNotReply@${emailDomain.properties.mailFromSenderDomain}' }
+]
+
+resource webApp 'Microsoft.Web/sites@2023-12-01' = {
+  name: webAppName
+  location: location
+  kind: 'app,linux'
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    serverFarmId: plan.id
+    httpsOnly: true
+    siteConfig: {
+      linuxFxVersion: 'DOTNETCORE|10.0'
+      alwaysOn: true
+      http20Enabled: true
+      minTlsVersion: '1.2'
+      ftpsState: 'Disabled'
+      healthCheckPath: '/api/health'
+      appSettings: concat(baseSettings, corsSettings)
+    }
+  }
+}
+
+// ---- who may do what: the API's own identity, nothing broader ----
+resource keyVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: keyVault
+  name: guid(keyVault.id, webApp.id, keyVaultSecretsUserRole)
+  properties: {
+    principalId: webApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUserRole)
+  }
+}
+
+resource storageAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: storage
+  name: guid(storage.id, webApp.id, storageBlobDataContributorRole)
+  properties: {
+    principalId: webApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRole)
+  }
+}
+
+resource emailAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: communication
+  name: guid(communication.id, webApp.id, communicationEmailOwnerRole)
+  properties: {
+    principalId: webApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', communicationEmailOwnerRole)
+  }
+}
+
+// ---- alerts ----
+resource actionGroup 'Microsoft.Insights/actionGroups@2023-01-01' = {
+  name: actionGroupName
+  location: 'global'
+  properties: {
+    groupShortName: 'tripmate'
+    enabled: true
+    emailReceivers: empty(alertEmail) ? [] : [
+      { name: 'owner', emailAddress: alertEmail, useCommonAlertSchema: true }
+    ]
+  }
+}
+
+// Pings /api/health from three places every 5 minutes.
+resource healthTest 'Microsoft.Insights/webtests@2022-06-15' = {
+  name: '${appName}-health-test-${uniqueSuffix}'
+  location: location
+  kind: 'standard'
+  tags: { 'hidden-link:${appInsights.id}': 'Resource' }
+  properties: {
+    SyntheticMonitorId: '${appName}-health-test-${uniqueSuffix}'
+    Name: 'API health'
+    Enabled: true
+    Frequency: 300
+    Timeout: 30
+    Kind: 'standard'
+    RetryEnabled: true
+    Locations: [
+      { Id: 'apac-sg-sin-azr' }
+      { Id: 'emea-nl-ams-azr' }
+      { Id: 'us-va-ash-azr' }
+    ]
+    Request: {
+      RequestUrl: 'https://${webApp.properties.defaultHostName}/api/health'
+      HttpVerb: 'GET'
+      ParseDependentRequests: false
+    }
+    ValidationRules: {
+      ExpectedHttpStatusCode: 200
+      SSLCheck: true
+      SSLCertRemainingLifetimeCheck: 7
+    }
+  }
+}
+
+resource downAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+  name: '${appName}-api-down-alert-${uniqueSuffix}'
+  location: 'global'
+  tags: {
+    'hidden-link:${appInsights.id}': 'Resource'
+    'hidden-link:${healthTest.id}': 'Resource'
+  }
+  properties: {
+    description: 'The API health check is failing from two or more places.'
+    severity: 1
+    enabled: true
+    scopes: [healthTest.id, appInsights.id]
+    evaluationFrequency: 'PT1M'
+    windowSize: 'PT5M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.WebtestLocationAvailabilityCriteria'
+      webTestId: healthTest.id
+      componentId: appInsights.id
+      failedLocationCount: 2
+    }
+    actions: [{ actionGroupId: actionGroup.id }]
+  }
+}
+
+resource errorsAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+  name: '${appName}-api-errors-alert-${uniqueSuffix}'
+  location: 'global'
+  properties: {
+    description: 'More than 5 server errors (HTTP 5xx) in 5 minutes.'
+    severity: 2
+    enabled: true
+    scopes: [webApp.id]
+    evaluationFrequency: 'PT1M'
+    windowSize: 'PT5M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          name: 'Http5xx'
+          criterionType: 'StaticThresholdCriterion'
+          metricName: 'Http5xx'
+          metricNamespace: 'Microsoft.Web/sites'
+          operator: 'GreaterThan'
+          threshold: 5
+          timeAggregation: 'Total'
+        }
+      ]
+    }
+    actions: [{ actionGroupId: actionGroup.id }]
+  }
+}
+
+resource slowAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+  name: '${appName}-api-slow-alert-${uniqueSuffix}'
+  location: 'global'
+  properties: {
+    description: 'Average response time above 3 seconds over 15 minutes.'
+    severity: 3
+    enabled: true
+    scopes: [webApp.id]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT15M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          name: 'HttpResponseTime'
+          criterionType: 'StaticThresholdCriterion'
+          metricName: 'HttpResponseTime'
+          metricNamespace: 'Microsoft.Web/sites'
+          operator: 'GreaterThan'
+          threshold: 3
+          timeAggregation: 'Average'
+        }
+      ]
+    }
+    actions: [{ actionGroupId: actionGroup.id }]
+  }
+}
+
+// ---- what the pipeline and the docs need ----
+output webAppName string = webApp.name
+output apiUrl string = 'https://${webApp.properties.defaultHostName}'
+output staticWebAppName string = staticWebApp.name
+output siteUrl string = siteOrigin
+output sqlServerName string = sqlServer.name
+output sqlServerFqdn string = sqlServer.properties.fullyQualifiedDomainName
+output sqlDatabaseName string = sqlDatabase.name
+output keyVaultName string = keyVault.name
+output storageAccountName string = storage.name
+output appInsightsName string = appInsights.name
+output emailSenderAddress string = 'DoNotReply@${emailDomain.properties.mailFromSenderDomain}'

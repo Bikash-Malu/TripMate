@@ -78,17 +78,28 @@ public class AuthController : BaseController
 
     private ActionResult<ApiResponse<AuthResponse>> Respond(AuthResult result, int status = StatusCodes.Status200OK)
     {
-        Response.Cookies.Append(RefreshCookie, result.RefreshToken, new CookieOptions
-        {
-            HttpOnly = true,
-            Secure = Request.IsHttps,
-            SameSite = SameSiteMode.Lax,
-            Path = "/api/auth",
-            Expires = result.RefreshExpiresAtUtc,
-            IsEssential = true,
-        });
+        var cookie = CookieSettings();
+        cookie.Expires = result.RefreshExpiresAtUtc;
+        Response.Cookies.Append(RefreshCookie, result.RefreshToken, cookie);
         return StatusCode(status, ApiResponse<AuthResponse>.Ok(result.Response));
     }
 
-    private void ClearCookie() => Response.Cookies.Delete(RefreshCookie, new CookieOptions { Path = "/api/auth" });
+    private void ClearCookie() => Response.Cookies.Delete(RefreshCookie, CookieSettings());
+
+    /// <summary>
+    /// <c>Auth:RefreshCookieSameSite</c> is Lax by default. When the site and the API are on different domains (two Azure
+    /// addresses), set it to None so the browser still sends the cookie; None always requires Secure.
+    /// </summary>
+    private CookieOptions CookieSettings()
+    {
+        var sameSite = Enum.TryParse<SameSiteMode>(_config["Auth:RefreshCookieSameSite"], ignoreCase: true, out var mode) ? mode : SameSiteMode.Lax;
+        return new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = Request.IsHttps || sameSite == SameSiteMode.None,
+            SameSite = sameSite,
+            Path = "/api/auth",
+            IsEssential = true,
+        };
+    }
 }

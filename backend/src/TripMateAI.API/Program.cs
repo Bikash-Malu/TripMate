@@ -1,4 +1,5 @@
-﻿using Serilog;
+﻿using Azure.Monitor.OpenTelemetry.AspNetCore;
+using Serilog;
 using TripMateAI.API.Extensions;
 using TripMateAI.API.Middleware;
 using TripMateAI.Application;
@@ -13,7 +14,11 @@ try
     builder.Host.UseSerilog((ctx, services, cfg) => cfg
         .ReadFrom.Configuration(ctx.Configuration)
         .ReadFrom.Services(services)
-        .Enrich.FromLogContext(), preserveStaticLogger: true);
+        .Enrich.FromLogContext(), preserveStaticLogger: true, writeToProviders: true); // providers too, so Application Insights sees the logs
+
+    // Application Insights (Azure Monitor): only when Azure has given this app a connection string.
+    if (!string.IsNullOrWhiteSpace(builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]))
+        builder.Services.AddOpenTelemetry().UseAzureMonitor();
 
     builder.Services
         .AddApplication()

@@ -44,6 +44,22 @@ public class AuthEndpointTests(TestFactory factory) : IClassFixture<TestFactory>
     }
 
     [Fact]
+    public async Task The_refresh_cookie_is_lax_by_default()
+    {
+        var res = await factory.CreateClient().PostAsJsonAsync("/api/auth/register", new { email = NewEmail(), password = Pw, firstName = "Ann", lastName = "Lee" });
+        res.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("tm_refresh=")).ToLowerInvariant().Should().Contain("samesite=lax");
+    }
+
+    [Fact]
+    public async Task The_refresh_cookie_can_be_set_to_none_for_a_site_on_another_domain_and_is_then_always_secure()
+    {
+        var client = factory.WithWebHostBuilder(b => b.UseSetting("Auth:RefreshCookieSameSite", "None")).CreateClient();
+        var res = await client.PostAsJsonAsync("/api/auth/register", new { email = NewEmail(), password = Pw, firstName = "Ann", lastName = "Lee" });
+        var cookie = res.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("tm_refresh=")).ToLowerInvariant();
+        cookie.Should().Contain("samesite=none").And.Contain("secure").And.Contain("httponly");
+    }
+
+    [Fact]
     public async Task Register_returns_token_user_and_httponly_cookie_but_no_secrets_in_body()
     {
         var client = factory.CreateClient();

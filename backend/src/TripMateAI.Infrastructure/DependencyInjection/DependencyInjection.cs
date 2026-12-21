@@ -24,9 +24,12 @@ public static class DependencyInjection
             .ValidateOnStart();
         services.AddSingleton<IPasswordHasher, IdentityPasswordHasher>();
         services.AddSingleton<ITokenService, TokenService>();
-        // Real email only when an SMTP host is configured; otherwise nothing is sent (Development logs the message instead).
+        // Real email: Azure Communication Services when its endpoint is set (Azure), else SMTP when a host is set (local),
+        // else nothing is sent (Development logs the message instead).
         services.Configure<SmtpOptions>(config.GetSection(SmtpOptions.Section));
-        if (!string.IsNullOrWhiteSpace(config[$"{SmtpOptions.Section}:Host"])) services.AddSingleton<IEmailSender, SmtpEmailSender>();
+        services.Configure<AcsEmailOptions>(config.GetSection(AcsEmailOptions.Section));
+        if (!string.IsNullOrWhiteSpace(config[$"{AcsEmailOptions.Section}:Endpoint"])) services.AddSingleton<IEmailSender, AcsEmailSender>();
+        else if (!string.IsNullOrWhiteSpace(config[$"{SmtpOptions.Section}:Host"])) services.AddSingleton<IEmailSender, SmtpEmailSender>();
         else services.AddSingleton<IEmailSender, NullEmailSender>();
         services.Configure<GeminiOptions>(config.GetSection(GeminiOptions.Section));
         services.AddHttpClient<IItineraryGenerator, GeminiItineraryGenerator>((sp, c) =>
@@ -42,7 +45,9 @@ public static class DependencyInjection
             c.Timeout = TimeSpan.FromSeconds(o.TimeoutSeconds);
         });
         services.Configure<StorageOptions>(config.GetSection(StorageOptions.Section));
-        services.AddSingleton<IFileStorage, LocalFileStorage>();
+        // Files: Azure Blob Storage when an account address is set (Azure), else a folder on disk (local).
+        if (!string.IsNullOrWhiteSpace(config[$"{StorageOptions.Section}:BlobServiceUri"])) services.AddSingleton<IFileStorage, AzureBlobFileStorage>();
+        else services.AddSingleton<IFileStorage, LocalFileStorage>();
         services.AddDbContext<AppDbContext>(o => o.UseSqlServer(cs, sql => sql.EnableRetryOnFailure()));
         services.AddScoped<IAppDbContext>(sp => sp.GetRequiredService<AppDbContext>());
         return services;

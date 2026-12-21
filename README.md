@@ -30,6 +30,7 @@ cd frontend && npm install && npm run dev
 | [Authentication](docs/Authentication.md), [Security](docs/Security.md) | sessions, tokens, protections, what the deployer must add |
 | [AI-Integration](docs/AI-Integration.md) | Gemini, and what the AI is never trusted with |
 | [Testing-Strategy](docs/Testing-Strategy.md) | the four test layers and how to run them |
+| [Azure-Deployment](docs/Azure-Deployment.md) | running it on Azure: Bicep, pipeline, steps |
 | [Development-Roadmap](docs/Development-Roadmap.md) | phases |
 
 ## Checks

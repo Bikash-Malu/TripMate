@@ -1,0 +1,160 @@
+# Azure Pipelines: build and test on every push and pull request, deploy to Azure when main changes.
+# The code is read from GitHub. Setup steps are in docs/Azure-Deployment.md.
+#
+# Needs in Azure DevOps:
+#   - an Azure Resource Manager service connection named  tripmate-azure
+#   - an Environment named  tripmate-prod  (add an approval to it if you want a manual gate before each deploy)
+#   - a variable group named  tripmate-secrets  holding two secret variables:
+#       SQL_ADMIN_PASSWORD      the SQL administrator password used when the infrastructure was created
+#       SWA_DEPLOYMENT_TOKEN    az staticwebapp secrets list -n tripmate-web-3022003 --query properties.apiKey -o tsv
+
+trigger:
+  branches:
+    include: [main]
+
+pr:
+  branches:
+    include: [main]
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - group: tripmate-secrets
+  - name: azureServiceConnection
+    value: tripmate-azure
+  # Names created by infra/main.bicep (each ends in the unique suffix).
+  - name: webAppName
+    value: tripmate-api-3022003
+  - name: apiUrl
+    value: https://tripmate-api-3022003.azurewebsites.net
+  - name: sqlServerName
+    value: tripmate-sql-3022003.database.windows.net
+  - name: sqlDatabaseName
+    value: tripmate-db-3022003
+  - name: sqlAdminLogin
+    value: tripmateadmin
+  - name: DOTNET_NOLOGO
+    value: 'true'
+  - name: DOTNET_CLI_TELEMETRY_OPTOUT
+    value: 'true'
+
+stages:
+  - stage: Build
+    displayName: Build and test
+    jobs:
+      - job: Backend
+        displayName: Backend (build, test, package, migration script)
+        steps:
+          - task: UseDotNet@2
+            displayName: Use .NET 10
+            inputs:
+              packageType: sdk
+              version: 10.0.x
+          - script: dotnet restore backend
+            displayName: Restore
+          - script: dotnet build backend --no-restore -c Release
+            displayName: Build (warnings are errors)
+          - script: dotnet test backend --no-build -c Release --logger trx --results-directory $(Agent.TempDirectory)/trx
+            displayName: Test
+          - task: PublishTestResults@2
+            displayName: Publish test results
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: VSTest
+              testResultsFiles: '$(Agent.TempDirectory)/trx/*.trx'
+          - script: dotnet publish backend/src/TripMateAI.API -c Release --no-build -o $(Build.BinariesDirectory)/api
+            displayName: Publish API
+          - task: ArchiveFiles@2
+            displayName: Zip API
+            inputs:
+              rootFolderOrFile: $(Build.BinariesDirectory)/api
+              includeRootFolder: false
+              archiveType: zip
+              archiveFile: $(Build.ArtifactStagingDirectory)/api/api.zip
+          - script: |
+              dotnet tool install --global dotnet-ef --version 10.*
+              export PATH="$PATH:$HOME/.dotnet/tools"
+              cd backend/src/TripMateAI.Infrastructure
+              dotnet ef migrations script --idempotent -s . -o $(Build.ArtifactStagingDirectory)/database/migrate.sql
+            displayName: Create database migration script
+          - publish: $(Build.ArtifactStagingDirectory)/api
+            artifact: api
+          - publish: $(Build.ArtifactStagingDirectory)/database
+            artifact: database
+
+      - job: Frontend
+        displayName: Frontend (lint, type check, test, build)
+        steps:
+          - task: NodeTool@0
+            displayName: Use Node 24
+            inputs:
+              versionSpec: 24.x
+          - script: npm ci
+            displayName: Install
+            workingDirectory: frontend
+          - script: npm run lint
+            displayName: Lint
+            workingDirectory: frontend
+          - script: npm run typecheck
+            displayName: Type check
+            workingDirectory: frontend
+          - script: npx vitest run --maxWorkers=2
+            displayName: Unit tests
+            workingDirectory: frontend
+          - script: npm run build
+            displayName: Build
+            workingDirectory: frontend
+            env:
+              VITE_API_BASE_URL: $(apiUrl)/api
+          - publish: frontend/dist
+            artifact: frontend
+
+  - stage: Deploy
+    displayName: Deploy to Azure
+    dependsOn: Build
+    # Only when main changes, never for a pull request.
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      - deployment: Production
+        displayName: Database, API and site
+        environment: tripmate-prod
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                # The database first, so the new API never runs against an old schema. The script is idempotent.
+                - task: SqlAzureDacpacDeployment@1
+                  displayName: Apply database migrations
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    AuthenticationType: server
+                    ServerName: $(sqlServerName)
+                    DatabaseName: $(sqlDatabaseName)
+                    SqlUsername: $(sqlAdminLogin)
+                    SqlPassword: $(SQL_ADMIN_PASSWORD)
+                    deployType: SqlTask
+                    SqlFile: $(Pipeline.Workspace)/database/migrate.sql
+                    IpDetectionMethod: AutoDetect
+
+                - task: AzureWebApp@1
+                  displayName: Deploy API to App Service
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    appType: webAppLinux
+                    appName: $(webAppName)
+                    package: $(Pipeline.Workspace)/api/api.zip
+                    runtimeStack: DOTNETCORE|10.0
+
+                - task: AzureStaticWebApp@0
+                  displayName: Deploy site to Static Web Apps
+                  inputs:
+                    workingDirectory: $(Pipeline.Workspace)
+                    app_location: frontend
+                    config_file_location: frontend
+                    skip_app_build: true
+                    skip_api_build: true
+                    azure_static_web_apps_api_token: $(SWA_DEPLOYMENT_TOKEN)
+
+                - script: curl --fail --silent --show-error --retry 12 --retry-delay 15 --retry-all-errors $(apiUrl)/api/health
+                  displayName: Check the API is healthy
