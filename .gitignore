@@ -1,0 +1,54 @@
+﻿# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+*.mdf
+*.ldf
+*.db
+*.sqlite
+
+# Secrets / local config (never commit)
+.env
+.env.*
+!.env.example
+appsettings.*.local.json
+secrets.json
+*.pfx
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+*.tsbuildinfo
+
+# Local uploads (document storage)
+backend/src/TripMateAI.API/storage/
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+
+# Uploaded trip documents (local storage)
+App_Data/
+**/App_Data/
+
+# Not part of the app
+# Separate reference project, not TripMate
+ams-backend/
+.claude/
+.vscode/
+.idea/
+*.log
+coverage/
+coverage-raw/
+.vite/
+playwright-report/
+**/uploads/

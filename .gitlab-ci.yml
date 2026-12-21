@@ -1,0 +1,155 @@
+# GitLab CI for TripMate AI.
+#
+# Needs no secrets and no external services: every test uses fakes (see docs/Testing-Strategy.md), so a pipeline on a
+# fork or a fresh project works as is. Real Gemini / Google keys are never used in CI.
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never # the merge request pipeline covers it; avoids running everything twice
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+stages: [check, test, security, e2e]
+
+variables:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  NUGET_PACKAGES: $CI_PROJECT_DIR/.nuget
+  npm_config_cache: $CI_PROJECT_DIR/.npm
+  CI: "true"
+
+# ---------------------------------------------------------------- docs
+
+docs:links:
+  stage: check
+  image: node:24-bookworm
+  script:
+    - node tools/check-docs.mjs
+  rules:
+    - changes: ["docs/**/*", "README.md", "frontend/README.md", "tools/check-docs.mjs", ".gitlab-ci.yml"]
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ---------------------------------------------------------------- backend
+
+.dotnet:
+  image: mcr.microsoft.com/dotnet/sdk:10.0
+  cache:
+    key: nuget-$CI_COMMIT_REF_SLUG
+    fallback_keys: [nuget-$CI_DEFAULT_BRANCH]
+    paths: [.nuget/]
+
+backend:build:
+  extends: .dotnet
+  stage: check
+  script:
+    - cd backend
+    - dotnet restore
+    - dotnet build --no-restore -c Release # warnings are errors (Directory.Build.props)
+
+backend:test:
+  extends: .dotnet
+  stage: test
+  needs: [backend:build]
+  script:
+    - cd backend
+    - dotnet test -c Release --collect:"XPlat Code Coverage" --results-directory ../coverage-raw
+    - dotnet tool install --global dotnet-reportgenerator-globaltool
+    - export PATH="$PATH:$HOME/.dotnet/tools"
+    - reportgenerator -reports:"../coverage-raw/**/coverage.cobertura.xml" -targetdir:../coverage -reporttypes:"Cobertura;TextSummary"
+    - cat ../coverage/Summary.txt
+  coverage: '/Line coverage:\s*(\d+(?:\.\d+)?)%/'
+  artifacts:
+    when: always
+    paths: [coverage/]
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/Cobertura.xml
+    expire_in: 2 weeks
+
+backend:vulnerable-packages:
+  extends: .dotnet
+  stage: security
+  needs: []
+  script:
+    - cd backend
+    - dotnet restore
+    - dotnet list package --vulnerable --include-transitive 2>&1 | tee vulnerable.txt
+    - if grep -q "has the following vulnerable packages" vulnerable.txt; then echo "Vulnerable NuGet packages found"; exit 1; fi
+
+# ---------------------------------------------------------------- frontend
+
+.node:
+  image: node:24-bookworm
+  cache:
+    key:
+      files: [frontend/package-lock.json]
+    paths: [.npm/]
+  before_script:
+    - cd frontend
+    - npm ci --prefer-offline
+
+frontend:check:
+  extends: .node
+  stage: check
+  script:
+    - npm run typecheck
+    - npm run lint
+    - npm run build
+  artifacts:
+    paths: [frontend/dist/]
+    expire_in: 1 week
+
+frontend:test:
+  extends: .node
+  stage: test
+  needs: [frontend:check]
+  script:
+    # Two workers: many jsdom pages at once can hit the 5 s test timeout on small runners.
+    - npx vitest run --maxWorkers=2
+
+frontend:audit:
+  extends: .node
+  stage: security
+  needs: []
+  script:
+    - npm audit --omit=dev --audit-level=high
+  # Advisories appear without a code change, so this warns instead of blocking merges. Look at it weekly.
+  allow_failure: true
+
+# ---------------------------------------------------------------- browser tests
+
+e2e:
+  stage: e2e
+  image: node:24-bookworm
+  needs: [backend:test, frontend:test]
+  variables:
+    DOTNET_ROOT: /usr/share/dotnet
+    DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1" # no ICU in this image
+  cache:
+    - key:
+        files: [frontend/package-lock.json]
+      paths: [.npm/]
+    - key: nuget-$CI_COMMIT_REF_SLUG
+      fallback_keys: [nuget-$CI_DEFAULT_BRANCH]
+      paths: [.nuget/]
+  before_script:
+    - curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0 --install-dir /usr/share/dotnet
+    - export PATH="$PATH:/usr/share/dotnet"
+    - cd frontend
+    - npm ci --prefer-offline
+    - npx playwright install --with-deps chromium
+  script:
+    - export PATH="$PATH:/usr/share/dotnet"
+    # Playwright starts the test API (backend/tests/TripMateAI.E2EHost) and the Vite dev server itself.
+    - npx playwright test
+  artifacts:
+    when: always
+    paths: [frontend/playwright-report/, frontend/test-results/]
+    expire_in: 1 week
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
