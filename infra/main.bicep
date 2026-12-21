@@ -7,7 +7,7 @@
 // email password exists anywhere. Secrets (database password, JWT key, Gemini key) live in Key Vault and the app reads
 // them through Key Vault references.
 //
-// Deploy:  az deployment group create -g tripmate-rg-3022003 -f infra/main.bicep -p infra/main.bicepparam
+// Deploy:  az deployment group create -g tripmate-rg-3052003 -f infra/main.bicep -p infra/main.bicepparam
 // See docs/Azure-Deployment.md for the full steps.
 
 targetScope = 'resourceGroup'
@@ -16,7 +16,7 @@ targetScope = 'resourceGroup'
 param appName string = 'tripmate'
 
 @description('Ends every resource name, so names are unique across Azure.')
-param uniqueSuffix string = '3022003'
+param uniqueSuffix string = '3052003'
 
 @description('Azure region for the resources.')
 param location string = resourceGroup().location

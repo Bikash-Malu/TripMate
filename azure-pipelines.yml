@@ -6,7 +6,7 @@
 #   - an Environment named  tripmate-prod  (add an approval to it if you want a manual gate before each deploy)
 #   - a variable group named  tripmate-secrets  holding two secret variables:
 #       SQL_ADMIN_PASSWORD      the SQL administrator password used when the infrastructure was created
-#       SWA_DEPLOYMENT_TOKEN    az staticwebapp secrets list -n tripmate-web-3022003 --query properties.apiKey -o tsv
+#       SWA_DEPLOYMENT_TOKEN    az staticwebapp secrets list -n tripmate-web-3052003 --query properties.apiKey -o tsv
 
 trigger:
   branches:
@@ -25,13 +25,13 @@ variables:
     value: tripmate-azure
   # Names created by infra/main.bicep (each ends in the unique suffix).
   - name: webAppName
-    value: tripmate-api-3022003
+    value: tripmate-api-3052003
   - name: apiUrl
-    value: https://tripmate-api-3022003.azurewebsites.net
+    value: https://tripmate-api-3052003.azurewebsites.net
   - name: sqlServerName
-    value: tripmate-sql-3022003.database.windows.net
+    value: tripmate-sql-3052003.database.windows.net
   - name: sqlDatabaseName
-    value: tripmate-db-3022003
+    value: tripmate-db-3052003
   - name: sqlAdminLogin
     value: tripmateadmin
   - name: DOTNET_NOLOGO

@@ -30,12 +30,12 @@ public class AzureServicesTests
 
     [Fact]
     public void Files_go_to_azure_blob_storage_when_an_account_is_configured()
-        => Build(("Storage:BlobServiceUri", "https://tripmatestorage3022003.blob.core.windows.net"))
+        => Build(("Storage:BlobServiceUri", "https://tripmatestorage3052003.blob.core.windows.net"))
             .GetRequiredService<IFileStorage>().Should().BeOfType<AzureBlobFileStorage>();
 
     [Fact]
     public void Email_goes_through_azure_communication_services_when_its_endpoint_is_configured()
-        => Build(("Email:Acs:Endpoint", "https://tripmate-comms-3022003.india.communication.azure.com"), ("Email:Acs:FromAddress", "DoNotReply@example.azurecomm.net"))
+        => Build(("Email:Acs:Endpoint", "https://tripmate-comms-3052003.india.communication.azure.com"), ("Email:Acs:FromAddress", "DoNotReply@example.azurecomm.net"))
             .GetRequiredService<IEmailSender>().Should().BeOfType<AcsEmailSender>();
 
     [Fact]

@@ -10,7 +10,7 @@ namespace TripMateAI.Infrastructure.ExternalServices.Email;
 public sealed class AcsEmailOptions
 {
     public const string Section = "Email:Acs";
-    /// <summary>The Communication Services endpoint, e.g. https://tripmate-comms-3022003.india.communication.azure.com. Empty means this sender is off.</summary>
+    /// <summary>The Communication Services endpoint, e.g. https://tripmate-comms-3052003.india.communication.azure.com. Empty means this sender is off.</summary>
     public string Endpoint { get; set; } = "";
     /// <summary>A sender address on the linked email domain, e.g. DoNotReply@xxxx.azurecomm.net.</summary>
     public string FromAddress { get; set; } = "";
