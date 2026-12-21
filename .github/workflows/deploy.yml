@@ -1,0 +1,150 @@
+# Deploys TripMate AI to Azure whenever main changes (and on demand from the Actions tab).
+# GitHub signs in to Azure with OIDC (no password stored). Everything else it needs is read from Azure at run time.
+#
+# Add three repository secrets once (Settings > Secrets and variables > Actions). They are identifiers, not passwords:
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID     (values are in docs/Azure-Deployment.md, step 2)
+name: Deploy to Azure
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write # lets the job ask GitHub for a token to sign in to Azure
+  contents: read
+
+concurrency:
+  group: deploy-azure
+  cancel-in-progress: false # never stop a deployment half way
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  # Names created by infra/main.bicep (each ends in the unique suffix).
+  RESOURCE_GROUP: tripmate-rg-3052003
+  WEB_APP: tripmate-api-3052003
+  STATIC_WEB_APP: tripmate-web-3052003
+  SQL_SERVER: tripmate-sql-3052003
+  KEY_VAULT: tripmate-kv-3052003
+  API_URL: https://tripmate-api-3052003.azurewebsites.net
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Backend build (warnings are errors)
+        run: dotnet build backend -c Release
+      - name: Backend tests
+        run: dotnet test backend --no-build -c Release
+      - name: Package the API
+        run: |
+          dotnet publish backend/src/TripMateAI.API -c Release --no-build -o out/api-files
+          (cd out/api-files && zip -qr ../api.zip .)
+      - name: Create the database migration script
+        run: |
+          dotnet tool install --global dotnet-ef --version 10.*
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          mkdir -p out/database
+          (cd backend/src/TripMateAI.Infrastructure && dotnet ef migrations script --idempotent -s . -o "$RUNNER_TEMP/body.sql")
+          # Filtered indexes need QUOTED_IDENTIFIER on; setting it first makes the script safe for any SQL client.
+          { printf 'SET QUOTED_IDENTIFIER ON;\nGO\n'; sed '1s/^\xEF\xBB\xBF//' "$RUNNER_TEMP/body.sql"; } > out/database/migrate.sql
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend checks
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npx vitest run --maxWorkers=2
+      - name: Frontend build
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: ${{ env.API_URL }}/api
+        run: npm run build
+      - name: Collect the site
+        run: mkdir -p out && cp -r frontend/dist out/site
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            out/api.zip
+            out/database/migrate.sql
+            out/site
+          retention-days: 7
+
+  deploy:
+    name: Deploy database, API and site
+    needs: build
+    runs-on: ubuntu-latest
+    environment: production # add required reviewers here (Settings > Environments) for a manual approval gate
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+
+      - name: Sign in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # The database first, so the new API never runs against an old schema. The script is safe to run repeatedly.
+      - name: Let this runner reach the database (temporary)
+        run: |
+          IP=$(curl -fsS https://api.ipify.org)
+          az sql server firewall-rule create -g "$RESOURCE_GROUP" -s "$SQL_SERVER" -n "github-runner-$GITHUB_RUN_ID" \
+            --start-ip-address "$IP" --end-ip-address "$IP" --output none
+      - name: Read the database connection string from Key Vault
+        id: db
+        run: |
+          CS=$(az keyvault secret show --vault-name "$KEY_VAULT" --name sql-connection-string --query value -o tsv)
+          echo "::add-mask::$CS"
+          echo "connection=$CS" >> "$GITHUB_OUTPUT"
+      - name: Apply database migrations
+        uses: azure/sql-action@v2.3
+        with:
+          connection-string: ${{ steps.db.outputs.connection }}
+          path: release/database/migrate.sql
+      - name: Close the temporary database access
+        if: always()
+        run: az sql server firewall-rule delete -g "$RESOURCE_GROUP" -s "$SQL_SERVER" -n "github-runner-$GITHUB_RUN_ID" --output none || true
+
+      - name: Deploy the API
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.WEB_APP }}
+          package: release/api.zip
+
+      - name: Read the Static Web App deployment token
+        id: swa
+        run: |
+          TOKEN=$(az staticwebapp secrets list -n "$STATIC_WEB_APP" -g "$RESOURCE_GROUP" --query properties.apiKey -o tsv)
+          echo "::add-mask::$TOKEN"
+          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+      - name: Deploy the site
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          azure_static_web_apps_api_token: ${{ steps.swa.outputs.token }}
+          action: upload
+          app_location: release/site
+          config_file_location: release/site
+          skip_app_build: true
+          skip_api_build: true
+
+      - name: Check the API is healthy
+        run: curl --fail --silent --show-error --retry 12 --retry-delay 15 --retry-all-errors "$API_URL/api/health"

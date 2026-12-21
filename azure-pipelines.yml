@@ -1,5 +1,6 @@
-# Azure Pipelines: build and test on every push and pull request, deploy to Azure when main changes.
-# The code is read from GitHub. Setup steps are in docs/Azure-Deployment.md.
+# Azure Pipelines: an ALTERNATIVE to .github/workflows/deploy.yml (the default way to deploy this project).
+# It is set to manual (trigger: none) so the two never deploy at the same time. To use Azure Pipelines instead,
+# change trigger and pr below to the main branch and turn the GitHub workflow off. Setup steps are in docs/Azure-Deployment.md.
 #
 # Needs in Azure DevOps:
 #   - an Azure Resource Manager service connection named  tripmate-azure
@@ -8,13 +9,8 @@
 #       SQL_ADMIN_PASSWORD      the SQL administrator password used when the infrastructure was created
 #       SWA_DEPLOYMENT_TOKEN    az staticwebapp secrets list -n tripmate-web-3052003 --query properties.apiKey -o tsv
 
-trigger:
-  branches:
-    include: [main]
-
-pr:
-  branches:
-    include: [main]
+trigger: none
+pr: none
 
 pool:
   vmImage: ubuntu-latest
@@ -76,7 +72,10 @@ stages:
               dotnet tool install --global dotnet-ef --version 10.*
               export PATH="$PATH:$HOME/.dotnet/tools"
               cd backend/src/TripMateAI.Infrastructure
-              dotnet ef migrations script --idempotent -s . -o $(Build.ArtifactStagingDirectory)/database/migrate.sql
+              mkdir -p $(Build.ArtifactStagingDirectory)/database
+              dotnet ef migrations script --idempotent -s . -o $(Agent.TempDirectory)/body.sql
+              # Filtered indexes need QUOTED_IDENTIFIER on; setting it first makes the script safe for any SQL client.
+              { printf "SET QUOTED_IDENTIFIER ON;\nGO\n"; sed "1s/^\xEF\xBB\xBF//" $(Agent.TempDirectory)/body.sql; } > $(Build.ArtifactStagingDirectory)/database/migrate.sql
             displayName: Create database migration script
           - publish: $(Build.ArtifactStagingDirectory)/api
             artifact: api
@@ -116,14 +115,16 @@ stages:
     # Only when main changes, never for a pull request.
     condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'), ne(variables['Build.Reason'], 'PullRequest'))
     jobs:
-      - deployment: Production
-        displayName: Database, API and site
+      # The database step runs on a Windows agent (the SQL task is Windows-only); the rest runs on Linux.
+      - deployment: Database
+        displayName: Database migrations
+        pool:
+          vmImage: windows-latest
         environment: tripmate-prod
         strategy:
           runOnce:
             deploy:
               steps:
-                # The database first, so the new API never runs against an old schema. The script is idempotent.
                 - task: SqlAzureDacpacDeployment@1
                   displayName: Apply database migrations
                   inputs:
@@ -137,6 +138,14 @@ stages:
                     SqlFile: $(Pipeline.Workspace)/database/migrate.sql
                     IpDetectionMethod: AutoDetect
 
+      - deployment: App
+        displayName: API and site
+        dependsOn: Database # the new API never runs against an old schema
+        environment: tripmate-prod
+        strategy:
+          runOnce:
+            deploy:
+              steps:
                 - task: AzureWebApp@1
                   displayName: Deploy API to App Service
                   inputs:
