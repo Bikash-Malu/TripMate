@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Sparkles } from 'lucide-react'
-import { useForm, useWatch } from 'react-hook-form'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ErrorState } from '@/components/common/ErrorState'
 import { PageHeader } from '@/components/common/PageHeader'
@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useAuth } from '@/features/auth/AuthProvider'
+import { DestinationField } from '@/features/places/DestinationField'
 import { toApiError } from '@/services/apiClient'
 import { plannerApi } from './plannerApi'
 import { MAX_DAYS, plannerSchema, todayIso, type PlannerValues } from './schemas'
@@ -85,7 +86,9 @@ export function PlannerPage() {
           <form onSubmit={handleSubmit((v) => generate.mutate(v))} noValidate aria-label="Trip preferences">
             <fieldset disabled={pending} className="grid gap-5 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <FormField label="Destination" placeholder="e.g. Jaipur, India" error={errors.destination?.message} {...register('destination')} />
+                <Controller control={control} name="destination" render={({ field }) => (
+                  <DestinationField label="Destination" placeholder="e.g. Jaipur, India" value={field.value} onChange={field.onChange} onBlur={field.onBlur} error={errors.destination?.message} />
+                )} />
               </div>
               <FormField label="Start date" type="date" min={todayIso()} error={errors.startDate?.message} {...register('startDate')} />
               <FormField label="End date" type="date" min={startDate || todayIso()} error={errors.endDate?.message} {...register('endDate')} />

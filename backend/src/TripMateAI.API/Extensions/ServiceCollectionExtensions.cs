@@ -18,6 +18,7 @@ public static class ServiceCollectionExtensions
     public const string AuthRateLimitPolicy = "auth";
     public const string AiRateLimitPolicy = "ai";
     public const string InviteRateLimitPolicy = "invite";
+    public const string PlacesRateLimitPolicy = "places";
 
     public static IServiceCollection AddApiServices(this IServiceCollection services, IConfiguration config, IWebHostEnvironment env)
     {
@@ -66,6 +67,7 @@ public static class ServiceCollectionExtensions
         var permit = config.GetValue("RateLimiting:AuthPermitPerMinute", 10);
         var invitePermit = config.GetValue("RateLimiting:InvitePermitPerMinute", 10);
         var aiPermit = config.GetValue("RateLimiting:AiPermitPerMinute", 5);
+        var placesPermit = config.GetValue("RateLimiting:PlacesPermitPerMinute", 90);
         services.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -80,6 +82,10 @@ public static class ServiceCollectionExtensions
             o.AddPolicy(InviteRateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
                 "invite:" + (ctx.User.FindFirst("sub")?.Value ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = invitePermit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+            // Place search runs as the user types (and a trip page asks for many pictures): generous, but still bounded.
+            o.AddPolicy(PlacesRateLimitPolicy, ctx => RateLimitPartition.GetFixedWindowLimiter(
+                "places:" + (ctx.User.FindFirst("sub")?.Value ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown"),
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = placesPermit, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
             o.OnRejected = async (ctx, ct) =>
             {
                 ctx.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;

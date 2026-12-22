@@ -104,6 +104,17 @@ A timer-triggered Azure Function (`TripMateAI.Functions`, daily 06:00) emails ev
 
 Activity entries added: `member_invited`, `member_joined`, `member_left`, `member_removed`, `member_role_changed`, `invitation_revoked`, `invitation_declined`.
 
+## Places - requires bearer token
+
+Destination autocomplete and place pictures. The browser only calls these endpoints; the API calls the public sources (no API key, nothing to configure). A source being down never produces an error: the list is empty or `data` is null. Results are cached on the server for 12 hours. Rate limited per user (`RateLimiting:PlacesPermitPerMinute`, default 90/min).
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /api/places/search?q=` | Up to 6 `{ name, label, country, latitude, longitude }` from Photon (OpenStreetMap data). Empty for blank or over-long (120+ characters) text. `label` is "Jaipur, Rajasthan, India". |
+| `GET /api/places/image?q=` | `{ url, title, pageUrl }` of the best Wikipedia match that has a picture, or `null`. `url` is always an https Wikimedia address. `Cache-Control: private, max-age=86400`. |
+
+The "Open in Maps" links in the itinerary are plain Google Maps search links built in the browser; they need no key.
+
 ## Budget and payments - requires bearer token
 Reads need trip membership (non-members get **404**); everyone on a trip sees the whole shared pot. Changes are refused (422) while the trip is cancelled or archived; `canManage`/`isOpen` in the responses say when.
 
