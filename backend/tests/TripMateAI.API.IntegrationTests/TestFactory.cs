@@ -94,6 +94,7 @@ public class TestFactory : WebApplicationFactory<Program>
     public FakeItineraryGenerator Generator { get; } = new();
     public InMemoryFileStorage Storage { get; } = new();
     public FakeTripAssistant Assistant { get; } = new();
+    public FakePlaceLookup Places { get; } = new();
     public int AuthPermitPerMinute { get; init; } = 1000;
     public int AiPermitPerMinute { get; init; } = 1000;
     public int InvitePermitPerMinute { get; init; } = 1000;
@@ -121,6 +122,8 @@ public class TestFactory : WebApplicationFactory<Program>
             services.AddSingleton<IFileStorage>(Storage);
             services.RemoveAll<ITripAssistant>();
             services.AddSingleton<ITripAssistant>(Assistant);
+            services.RemoveAll<IPlaceLookup>();
+            services.AddSingleton<IPlaceLookup>(Places);
         });
     }
 
@@ -141,3 +144,20 @@ public class TestFactory : WebApplicationFactory<Program>
 
 
 
+
+/// <summary>Stands in for the public place sources so tests never touch the network.</summary>
+public sealed class FakePlaceLookup : IPlaceLookup
+{
+    public ConcurrentQueue<string> Queries { get; } = new();
+
+    public Task<IReadOnlyList<TripMateAI.Application.DTOs.PlaceSuggestionDto>> SearchAsync(string query, CancellationToken ct)
+    {
+        Queries.Enqueue(query);
+        return Task.FromResult<IReadOnlyList<TripMateAI.Application.DTOs.PlaceSuggestionDto>>(
+            [new("Jaipur", "Jaipur, Rajasthan, India", "India", 26.91, 75.78)]);
+    }
+
+    public Task<TripMateAI.Application.DTOs.PlaceImageDto?> FindImageAsync(string query, CancellationToken ct)
+        => Task.FromResult<TripMateAI.Application.DTOs.PlaceImageDto?>(query.Contains("nothing", StringComparison.OrdinalIgnoreCase)
+            ? null : new("https://upload.wikimedia.org/x.jpg", query, "https://en.wikipedia.org/wiki/X"));
+}

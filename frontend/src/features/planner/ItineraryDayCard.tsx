@@ -1,7 +1,9 @@
-import { ArrowDown, ArrowUp, Clock, MapPin, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Clock, ExternalLink, MapPin, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { googleMapsUrl } from '@/features/places/mapsUrl'
+import { PlaceImage } from '@/features/places/PlaceImage'
 import { formatDate, formatMoney } from '@/lib/format'
 import { ItemForm } from './ItemForm'
 import type { ItemInput, Itinerary, ItineraryDay, ItineraryItem } from './types'
@@ -45,7 +47,7 @@ export function ItineraryDayCard({ day, itinerary, canEdit, busy, onMove, onMove
                 />
               ) : (
                 <ItemRow
-                  item={item} currency={currency} canEdit={canEdit} busy={busy}
+                  item={item} destination={itinerary.destination} currency={currency} canEdit={canEdit} busy={busy}
                   isFirst={index === 0} isLast={index === day.items.length - 1}
                   otherDays={itinerary.days.filter((d) => d.id !== day.id)}
                   confirming={confirmingId === item.id}
@@ -81,6 +83,7 @@ export function ItineraryDayCard({ day, itinerary, canEdit, busy, onMove, onMove
 
 interface RowProps {
   item: ItineraryItem
+  destination: string
   currency: string
   canEdit: boolean
   busy: boolean
@@ -98,9 +101,12 @@ interface RowProps {
 
 function ItemRow(p: RowProps) {
   const { item } = p
+  // Pictures come from Wikipedia, which knows sights and activities, not restaurants or taxis.
+  const showPicture = item.type === 'Attraction' || item.type === 'Activity'
   const meta = [item.startTime, item.durationMinutes ? `${item.durationMinutes} min` : null].filter(Boolean).join(' · ')
   return (
     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+      {showPicture && <PlaceImage query={`${item.name} ${p.destination}`} className="h-24 w-full sm:h-16 sm:w-24" />}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-medium">{item.name}</span>
@@ -110,6 +116,13 @@ function ItemRow(p: RowProps) {
         <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           {meta && <span className="inline-flex items-center gap-1"><Clock className="size-3.5" aria-hidden />{meta}</span>}
           {item.address && <span className="inline-flex items-center gap-1"><MapPin className="size-3.5" aria-hidden />{item.address}</span>}
+          <a
+            href={googleMapsUrl(item.name, item.address ?? p.destination)} target="_blank" rel="noopener noreferrer"
+            aria-label={`Open ${item.name} in Google Maps`}
+            className="inline-flex items-center gap-1 text-primary hover:underline"
+          >
+            <ExternalLink className="size-3.5" aria-hidden />Open in Maps
+          </a>
         </div>
       </div>
 

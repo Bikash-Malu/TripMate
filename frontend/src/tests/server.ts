@@ -22,5 +22,8 @@ export const server = setupServer(
   // The app shell polls these on every page, so tests get empty answers unless they say otherwise.
   http.get(`${API}/notifications/unread-count`, () => ok({ count: 0 })),
   http.get(`${API}/trips`, () => ok({ items: [], page: 1, pageSize: 50, totalCount: 0, totalPages: 0 })),
+  // Place search and pictures: no suggestions and no picture unless a test says otherwise.
+  http.get(`${API}/places/search`, () => ok([])),
+  http.get(`${API}/places/image`, () => ok(null)),
   http.get(`${API}/favorites`, () => ok({ destinations: [], trips: [], maxFavorites: 100 })),
 )

@@ -6,6 +6,7 @@ using TripMateAI.Infrastructure.Auth;
 using TripMateAI.Infrastructure.Common;
 using TripMateAI.Infrastructure.ExternalServices.Email;
 using TripMateAI.Infrastructure.ExternalServices.Gemini;
+using TripMateAI.Infrastructure.ExternalServices.Places;
 using TripMateAI.Infrastructure.ExternalServices.Storage;
 using TripMateAI.Infrastructure.Persistence.Context;
 
@@ -40,6 +41,15 @@ public static class DependencyInjection
             var o = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<GeminiOptions>>().Value;
             c.BaseAddress = new Uri(o.BaseUrl);
             c.Timeout = TimeSpan.FromSeconds(o.TimeoutSeconds);
+        });
+        // Place search and pictures from free public sources (no API key).
+        services.Configure<PlacesOptions>(config.GetSection(PlacesOptions.Section));
+        services.AddMemoryCache();
+        services.AddHttpClient<IPlaceLookup, PlaceLookupClient>((sp, c) =>
+        {
+            var o = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<PlacesOptions>>().Value;
+            c.Timeout = TimeSpan.FromSeconds(o.TimeoutSeconds);
+            c.DefaultRequestHeaders.UserAgent.ParseAdd(o.UserAgent);
         });
         services.Configure<StorageOptions>(config.GetSection(StorageOptions.Section));
         // Files: Azure Blob Storage when an account address is set (Azure), else a folder on disk (local).
