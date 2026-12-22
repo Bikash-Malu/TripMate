@@ -67,6 +67,12 @@ param alertEmail string = ''
 @description('Your own domain for the site (https://app.example.com), allowed by CORS in addition to the Static Web App address. Optional.')
 param customFrontendOrigin string = ''
 
+@description('Time zone the daily invitation reminder runs in (IANA name). 06:00 happens in this zone.')
+param reminderTimeZone string = 'Asia/Kolkata'
+
+@description('When the invitation reminder runs: NCRONTAB "second minute hour day month weekday". Default is every day at 06:00.')
+param reminderSchedule string = '0 0 6 * * *'
+
 // ---- names (human readable, each ending in the suffix) ----
 var logAnalyticsName = '${appName}-logs-${uniqueSuffix}'
 var appInsightsName = '${appName}-insights-${uniqueSuffix}'
@@ -76,12 +82,17 @@ var sqlServerName = '${appName}-sql-${uniqueSuffix}'
 var sqlDatabaseName = '${appName}-db-${uniqueSuffix}'
 var planName = '${appName}-plan-${uniqueSuffix}'
 var webAppName = '${appName}-api-${uniqueSuffix}'
+var functionAppName = '${appName}-func-${uniqueSuffix}'
 var staticWebAppName = '${appName}-web-${uniqueSuffix}'
 var actionGroupName = '${appName}-alerts-${uniqueSuffix}'
 
 // Built-in role ids.
 var keyVaultSecretsUserRole = '4633458b-17de-408a-b874-0445c86b69e6'
 var storageBlobDataContributorRole = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+// The Functions host keeps its timer lock and bookkeeping in the storage account, using its identity (no keys).
+var storageBlobDataOwnerRole = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
+var storageQueueDataContributorRole = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
+var storageTableDataContributorRole = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
 
 // ---- monitoring ----
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
@@ -266,6 +277,78 @@ resource webApp 'Microsoft.Web/sites@2023-12-01' = {
   }
 }
 
+// ---- daily invitation reminder: a timer-triggered Function App on the same plan (no extra cost) ----
+resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
+  name: functionAppName
+  location: location
+  kind: 'functionapp,linux'
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    serverFarmId: plan.id
+    httpsOnly: true
+    siteConfig: {
+      linuxFxVersion: 'DOTNET-ISOLATED|10.0'
+      alwaysOn: true // a timer only fires while the host is running
+      minTlsVersion: '1.2'
+      ftpsState: 'Disabled'
+      appSettings: concat(
+        [
+          { name: 'FUNCTIONS_EXTENSION_VERSION', value: '~4' }
+          { name: 'FUNCTIONS_WORKER_RUNTIME', value: 'dotnet-isolated' }
+          { name: 'AzureWebJobsStorage__accountName', value: storage.name }
+          { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.properties.ConnectionString }
+          { name: 'WEBSITE_TIME_ZONE', value: reminderTimeZone }
+          { name: 'ReminderSchedule', value: reminderSchedule }
+          { name: 'ConnectionStrings__DefaultConnection', value: '@Microsoft.KeyVault(SecretUri=${sqlConnectionSecret.properties.secretUri})' }
+          { name: 'Jwt__SigningKey', value: '@Microsoft.KeyVault(SecretUri=${jwtSecret.properties.secretUri})' }
+          { name: 'Frontend__BaseUrl', value: empty(customFrontendOrigin) ? siteOrigin : customFrontendOrigin } // link in the reminder
+        ],
+        smtpSettings
+      )
+    }
+  }
+}
+
+resource functionKeyVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: keyVault
+  name: guid(keyVault.id, functionApp.id, keyVaultSecretsUserRole)
+  properties: {
+    principalId: functionApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUserRole)
+  }
+}
+
+resource functionStorageBlob 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: storage
+  name: guid(storage.id, functionApp.id, storageBlobDataOwnerRole)
+  properties: {
+    principalId: functionApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataOwnerRole)
+  }
+}
+
+resource functionStorageQueue 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: storage
+  name: guid(storage.id, functionApp.id, storageQueueDataContributorRole)
+  properties: {
+    principalId: functionApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageQueueDataContributorRole)
+  }
+}
+
+resource functionStorageTable 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: storage
+  name: guid(storage.id, functionApp.id, storageTableDataContributorRole)
+  properties: {
+    principalId: functionApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageTableDataContributorRole)
+  }
+}
+
 // ---- who may do what: the API's own identity, nothing broader ----
 resource keyVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: keyVault
@@ -414,6 +497,7 @@ resource slowAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
 
 // ---- what the pipeline and the docs need ----
 output webAppName string = webApp.name
+output functionAppName string = functionApp.name
 output apiUrl string = 'https://${webApp.properties.defaultHostName}'
 output staticWebAppName string = staticWebApp.name
 output siteUrl string = siteOrigin

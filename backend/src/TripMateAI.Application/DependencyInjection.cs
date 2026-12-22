@@ -26,6 +26,7 @@ public static class DependencyInjection
         services.AddScoped<IProfilePhotoService, ProfilePhotoService>();
         services.AddScoped<ITripInsightsService, TripInsightsService>();
         services.AddScoped<IAssistantService, AssistantService>();
+        services.AddScoped<IInvitationReminderService, InvitationReminderService>();
         return services;
     }
 }

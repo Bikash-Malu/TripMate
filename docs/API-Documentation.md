@@ -100,6 +100,8 @@ The invitee's side (`/api/invitations`, signed in; the token is sent in the body
 | `POST /accept` | joins the trip with the invited role. **403 unless the signed-in account's email matches the invited address.** 422 if expired or already used; 404 for an unknown token. Returns `{ tripId, tripName }`. |
 | `POST /decline` | closes the invitation. `204`. |
 
+A timer-triggered Azure Function (`TripMateAI.Functions`, daily 06:00) emails everyone who still has an open invitation, linking to `{Frontend:BaseUrl}/notifications`. See `docs/Azure-Deployment.md`.
+
 Activity entries added: `member_invited`, `member_joined`, `member_left`, `member_removed`, `member_role_changed`, `invitation_revoked`, `invitation_declined`.
 
 ## Budget and payments - requires bearer token

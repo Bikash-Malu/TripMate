@@ -13,6 +13,7 @@ Every name ends in `3052003` so it is unique across Azure. Everything lives in o
 | Azure SQL server + database | `tripmate-sql-3052003`, `tripmate-db-3052003` | The data (replaces local SQL Express) |
 | Storage account + `uploads` container | `tripmatestorage3052003` | Profile photos and trip documents |
 | Key Vault | `tripmate-kv-3052003` | Database connection string, JWT signing key, Gemini key |
+| Function App (timer, same plan) | `tripmate-func-3052003` | Every day at 06:00 emails people who have not answered a trip invitation (see below) |
 | Log Analytics + Application Insights | `tripmate-logs-3052003`, `tripmate-insights-3052003` | Logs, traces, metrics |
 | Alerts, action group, health check | `tripmate-alerts-3052003` and others | Email when the API is down, erroring or slow |
 
@@ -134,6 +135,16 @@ You can also run it by hand from the Actions tab (**Deploy to Azure > Run workfl
 4. Upload a profile photo and a trip document, then look in the storage account's `uploads` container: the files should be there.
 5. Invite someone to a trip. The email comes from your SMTP address; check Spam on the first try.
 6. In Application Insights, open Live Metrics and Failures to see requests and errors.
+
+## Daily invitation reminder (timer function)
+
+`backend/src/TripMateAI.Functions` is an Azure Functions app (.NET 10, isolated worker) with one timer function, `InvitationReminder`. It reuses the Application and Infrastructure layers, so it reads the same database and sends through the same SMTP settings as the API.
+
+- **When:** every day at 06:00 in the time zone `reminderTimeZone` (default `Asia/Kolkata`, set as `WEBSITE_TIME_ZONE`). Change the time with the `reminderSchedule` Bicep parameter (NCRONTAB: `second minute hour day month weekday`) or edit the `ReminderSchedule` app setting, no redeploy needed.
+- **Who:** every address with a pending, unexpired invitation gets one email listing all trips waiting for an answer. Accepted, declined, withdrawn and expired invitations are skipped, so the reminders stop by themselves (an invitation lives 7 days).
+- **Link:** the emailed accept token is stored only as a hash, so a reminder cannot repeat it. It links to `{Frontend:BaseUrl}/notifications`, where the signed-in invitee accepts or declines.
+- **Safety:** it never runs on start-up or deploy (`RunOnStartup = false`); one failed address does not stop the others. It runs on the existing App Service plan, so it adds no cost, and it uses its own managed identity for Key Vault and the storage account (no keys).
+- **Check:** Function App > Functions > InvitationReminder > Monitor, or in Application Insights search for "Invitation reminder run". To test now, Function App > Functions > InvitationReminder > Code + Test > Test/Run (this sends real emails to people with open invitations).
 
 ## Cost (rough, per month)
 

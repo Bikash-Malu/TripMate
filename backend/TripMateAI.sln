@@ -25,6 +25,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TripMateAI.Infrastructure.T
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TripMateAI.E2EHost", "tests\TripMateAI.E2EHost\TripMateAI.E2EHost.csproj", "{79592A49-1D0D-4365-8FB0-90E38035F605}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "TripMateAI.Functions", "src\TripMateAI.Functions\TripMateAI.Functions.csproj", "{D573EB49-2315-4EFA-A43E-3BC2E81472F8}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -143,6 +145,18 @@ Global
 		{79592A49-1D0D-4365-8FB0-90E38035F605}.Release|x64.Build.0 = Release|Any CPU
 		{79592A49-1D0D-4365-8FB0-90E38035F605}.Release|x86.ActiveCfg = Release|Any CPU
 		{79592A49-1D0D-4365-8FB0-90E38035F605}.Release|x86.Build.0 = Release|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Debug|x64.Build.0 = Debug|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Debug|x86.Build.0 = Debug|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Release|x64.ActiveCfg = Release|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Release|x64.Build.0 = Release|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Release|x86.ActiveCfg = Release|Any CPU
+		{D573EB49-2315-4EFA-A43E-3BC2E81472F8}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

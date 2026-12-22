@@ -24,6 +24,7 @@ env:
   # Names created by infra/main.bicep (each ends in the unique suffix).
   RESOURCE_GROUP: tripmate-rg-3052003
   WEB_APP: tripmate-api-3052003
+  FUNCTION_APP: tripmate-func-3052003
   STATIC_WEB_APP: tripmate-web-3052003
   SQL_SERVER: tripmate-sql-3052003
   KEY_VAULT: tripmate-kv-3052003
@@ -47,6 +48,10 @@ jobs:
         run: |
           dotnet publish backend/src/TripMateAI.API -c Release --no-build -o out/api-files
           (cd out/api-files && zip -qr ../api.zip .)
+      - name: Package the reminder function (daily invitation reminder)
+        run: |
+          dotnet publish backend/src/TripMateAI.Functions -c Release --no-build -o out/func-files
+          (cd out/func-files && zip -qr ../functions.zip .)
       - name: Create the database migration script
         run: |
           dotnet tool install --global dotnet-ef --version 10.*
@@ -81,6 +86,7 @@ jobs:
           name: release
           path: |
             out/api.zip
+            out/functions.zip
             out/database/migrate.sql
             out/site
           retention-days: 7
@@ -129,6 +135,12 @@ jobs:
         with:
           app-name: ${{ env.WEB_APP }}
           package: release/api.zip
+
+      - name: Deploy the reminder function
+        uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ env.FUNCTION_APP }}
+          package: release/functions.zip
 
       - name: Read the Static Web App deployment token
         id: swa
