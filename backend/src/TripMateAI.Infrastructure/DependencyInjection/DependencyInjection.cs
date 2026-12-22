@@ -24,12 +24,9 @@ public static class DependencyInjection
             .ValidateOnStart();
         services.AddSingleton<IPasswordHasher, IdentityPasswordHasher>();
         services.AddSingleton<ITokenService, TokenService>();
-        // Real email: Azure Communication Services when its endpoint is set (Azure), else SMTP when a host is set (local),
-        // else nothing is sent (Development logs the message instead).
+        // Real email only when an SMTP host is configured; otherwise nothing is sent (Development logs the message instead).
         services.Configure<SmtpOptions>(config.GetSection(SmtpOptions.Section));
-        services.Configure<AcsEmailOptions>(config.GetSection(AcsEmailOptions.Section));
-        if (!string.IsNullOrWhiteSpace(config[$"{AcsEmailOptions.Section}:Endpoint"])) services.AddSingleton<IEmailSender, AcsEmailSender>();
-        else if (!string.IsNullOrWhiteSpace(config[$"{SmtpOptions.Section}:Host"])) services.AddSingleton<IEmailSender, SmtpEmailSender>();
+        if (!string.IsNullOrWhiteSpace(config[$"{SmtpOptions.Section}:Host"])) services.AddSingleton<IEmailSender, SmtpEmailSender>();
         else services.AddSingleton<IEmailSender, NullEmailSender>();
         services.Configure<GeminiOptions>(config.GetSection(GeminiOptions.Section));
         services.AddHttpClient<IItineraryGenerator, GeminiItineraryGenerator>((sp, c) =>

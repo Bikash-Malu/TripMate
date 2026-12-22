@@ -1,11 +1,11 @@
 // TripMate AI: everything Phase 1 needs on Azure, in one resource group.
 //
-//   App Service (API) -> Azure SQL, Blob Storage, Key Vault, Communication Services (email), Application Insights
+//   App Service (API) -> Azure SQL, Blob Storage, Key Vault, Application Insights; email goes out over SMTP (e.g. Gmail)
 //   Static Web App    -> the React site
 //
-// The API reaches Blob Storage, Key Vault and Communication Services with its managed identity, so no storage key or
-// email password exists anywhere. Secrets (database password, JWT key, Gemini key) live in Key Vault and the app reads
-// them through Key Vault references.
+// The API reaches Blob Storage and Key Vault with its managed identity, so no storage key exists anywhere. Secrets
+// (database password, JWT key, Gemini key, SMTP password) live in Key Vault and the app reads them through Key Vault
+// references.
 //
 // Deploy:  az deployment group create -g tripmate-rg-3052003 -f infra/main.bicep -p infra/main.bicepparam
 // See docs/Azure-Deployment.md for the full steps.
@@ -24,10 +24,6 @@ param location string = resourceGroup().location
 @description('Static Web Apps are only offered in a few regions.')
 @allowed(['westus2', 'centralus', 'eastus2', 'westeurope', 'eastasia'])
 param staticWebAppLocation string = 'eastasia'
-
-@description('Where Communication Services keeps its data.')
-@allowed(['Africa', 'Asia Pacific', 'Australia', 'Brazil', 'Canada', 'Europe', 'France', 'Germany', 'India', 'Japan', 'Korea', 'Norway', 'Switzerland', 'UAE', 'UK', 'United States'])
-param communicationDataLocation string = 'India'
 
 @description('App Service size. B1 is the cheapest that supports Always On.')
 @allowed(['B1', 'B2', 'P0v3', 'P1v3'])
@@ -52,6 +48,19 @@ param jwtSigningKey string
 @description('Google Gemini API key for the itinerary and assistant.')
 param geminiApiKey string
 
+@description('SMTP server for invitation and password-reset emails. Gmail: smtp.gmail.com (port 587).')
+param smtpHost string = 'smtp.gmail.com'
+
+@description('SMTP sign-in name (for Gmail, the full address). Leave empty to send no email.')
+param smtpUsername string = ''
+
+@description('The From address. Defaults to the SMTP sign-in name.')
+param smtpFromAddress string = ''
+
+@secure()
+@description('SMTP password (for Gmail, a 16-character App Password, not the account password).')
+param smtpPassword string = ''
+
 @description('Who gets alert emails (errors, slow responses, downtime). Leave empty for none.')
 param alertEmail string = ''
 
@@ -68,14 +77,11 @@ var sqlDatabaseName = '${appName}-db-${uniqueSuffix}'
 var planName = '${appName}-plan-${uniqueSuffix}'
 var webAppName = '${appName}-api-${uniqueSuffix}'
 var staticWebAppName = '${appName}-web-${uniqueSuffix}'
-var emailServiceName = '${appName}-email-${uniqueSuffix}'
-var communicationName = '${appName}-comms-${uniqueSuffix}'
 var actionGroupName = '${appName}-alerts-${uniqueSuffix}'
 
 // Built-in role ids.
 var keyVaultSecretsUserRole = '4633458b-17de-408a-b874-0445c86b69e6'
 var storageBlobDataContributorRole = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
-var communicationEmailOwnerRole = '09976791-48a7-449e-bb21-39d1a415f350'
 
 // ---- monitoring ----
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
@@ -151,29 +157,6 @@ resource allowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01' = {
   properties: { startIpAddress: '0.0.0.0', endIpAddress: '0.0.0.0' }
 }
 
-// ---- email (Azure Communication Services, with an Azure-managed sending domain) ----
-resource emailService 'Microsoft.Communication/emailServices@2023-04-01' = {
-  name: emailServiceName
-  location: 'global'
-  properties: { dataLocation: communicationDataLocation }
-}
-
-resource emailDomain 'Microsoft.Communication/emailServices/domains@2023-04-01' = {
-  parent: emailService
-  name: 'AzureManagedDomain'
-  location: 'global'
-  properties: { domainManagement: 'AzureManaged' }
-}
-
-resource communication 'Microsoft.Communication/communicationServices@2023-04-01' = {
-  name: communicationName
-  location: 'global'
-  properties: {
-    dataLocation: communicationDataLocation
-    linkedDomains: [emailDomain.id]
-  }
-}
-
 // ---- site ----
 resource staticWebApp 'Microsoft.Web/staticSites@2023-12-01' = {
   name: staticWebAppName
@@ -215,6 +198,12 @@ resource geminiSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   properties: { value: geminiApiKey }
 }
 
+resource smtpSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = if (!empty(smtpPassword)) {
+  parent: keyVault
+  name: 'smtp-password'
+  properties: { value: smtpPassword }
+}
+
 // ---- API ----
 resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
   name: planName
@@ -230,6 +219,19 @@ var corsSettings = concat(
   empty(customFrontendOrigin) ? [] : [{ name: 'Cors__AllowedOrigins__1', value: customFrontendOrigin }]
 )
 
+// Email is sent only when an SMTP sign-in name is given. The password is a Key Vault reference.
+var smtpSettings = empty(smtpUsername) ? [] : concat(
+  [
+    { name: 'Email__Smtp__Host', value: smtpHost }
+    { name: 'Email__Smtp__Port', value: '587' }
+    { name: 'Email__Smtp__Username', value: smtpUsername }
+    { name: 'Email__Smtp__FromAddress', value: empty(smtpFromAddress) ? smtpUsername : smtpFromAddress }
+  ],
+  empty(smtpPassword) ? [] : [
+    { name: 'Email__Smtp__Password', value: '@Microsoft.KeyVault(SecretUri=${!empty(smtpPassword) ? smtpSecret!.properties.secretUri : ''})' }
+  ]
+)
+
 var baseSettings = [
   { name: 'ASPNETCORE_ENVIRONMENT', value: 'Production' }
   { name: 'ASPNETCORE_FORWARDEDHEADERS_ENABLED', value: 'true' } // real client IP and https behind the Azure front end
@@ -242,8 +244,6 @@ var baseSettings = [
   { name: 'Auth__RefreshCookieSameSite', value: 'None' }
   { name: 'Storage__BlobServiceUri', value: storage.properties.primaryEndpoints.blob }
   { name: 'Storage__Container', value: uploadsContainer.name }
-  { name: 'Email__Acs__Endpoint', value: 'https://${communication.properties.hostName}' }
-  { name: 'Email__Acs__FromAddress', value: 'DoNotReply@${emailDomain.properties.mailFromSenderDomain}' }
 ]
 
 resource webApp 'Microsoft.Web/sites@2023-12-01' = {
@@ -261,7 +261,7 @@ resource webApp 'Microsoft.Web/sites@2023-12-01' = {
       minTlsVersion: '1.2'
       ftpsState: 'Disabled'
       healthCheckPath: '/api/health'
-      appSettings: concat(baseSettings, corsSettings)
+      appSettings: concat(baseSettings, corsSettings, smtpSettings)
     }
   }
 }
@@ -284,16 +284,6 @@ resource storageAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalId: webApp.identity.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRole)
-  }
-}
-
-resource emailAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: communication
-  name: guid(communication.id, webApp.id, communicationEmailOwnerRole)
-  properties: {
-    principalId: webApp.identity.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', communicationEmailOwnerRole)
   }
 }
 
@@ -433,4 +423,3 @@ output sqlDatabaseName string = sqlDatabase.name
 output keyVaultName string = keyVault.name
 output storageAccountName string = storage.name
 output appInsightsName string = appInsights.name
-output emailSenderAddress string = 'DoNotReply@${emailDomain.properties.mailFromSenderDomain}'

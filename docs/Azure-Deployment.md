@@ -15,19 +15,18 @@ Every name ends in `3052003` so it is unique across Azure. Everything lives in o
 | Key Vault | `tripmate-kv-3052003` | Database connection string, JWT signing key, Gemini key |
 | Log Analytics + Application Insights | `tripmate-logs-3052003`, `tripmate-insights-3052003` | Logs, traces, metrics |
 | Alerts, action group, health check | `tripmate-alerts-3052003` and others | Email when the API is down, erroring or slow |
-| Communication Services + Email | `tripmate-comms-3052003`, `tripmate-email-3052003` | Invitation and password-reset emails |
 
 ```
 Browser -> Static Web App (site)
         -> App Service (API) -> Azure SQL
                              -> Blob Storage      (managed identity, no key)
-                             -> Communication Email (managed identity, no password)
+                             -> SMTP server (e.g. Gmail) ........ invitation and reset emails
                              -> Key Vault          (secrets via Key Vault references)
                              -> Application Insights
 GitHub (push to main) -> GitHub Actions -> build, test, migrate database, deploy API and site
 ```
 
-The API uses its own managed identity for Blob Storage, Key Vault and email, so there is no storage key or email password anywhere. The only secrets are the database password, the JWT signing key and the Gemini key, and they live in Key Vault.
+The API uses its own managed identity for Blob Storage and Key Vault, so there is no storage key anywhere. The secrets are the database password, the JWT signing key, the Gemini key and the SMTP password, and they live in Key Vault. Email goes out over ordinary SMTP (Gmail by default), the same way it does on your computer.
 
 ## How the app switches between local and Azure
 
@@ -36,7 +35,7 @@ The same code runs in both places. Azure sets app settings that turn the Azure s
 | Setting | Effect |
 |---|---|
 | `Storage:BlobServiceUri` | Files go to Blob Storage instead of a folder on disk |
-| `Email:Acs:Endpoint` | Email is sent through Azure Communication Services (wins over SMTP) |
+| `Email:Smtp:Host`, `Username`, `Password` | Invitation and reset emails are sent over SMTP (the password is a Key Vault reference) |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING` | Logs and traces go to Application Insights |
 | `Auth:RefreshCookieSameSite` = `None` | The sign-in cookie works across the site and API domains |
 | `Cors:AllowedOrigins:0` | The site's address is allowed to call the API |
@@ -64,6 +63,10 @@ $env:SQL_ADMIN_PASSWORD = '<12+ characters with upper, lower, a number and a sym
 $env:JWT_SIGNING_KEY    = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
 $env:GEMINI_API_KEY     = '<your Gemini key>'
 $env:ALERT_EMAIL        = '<where alert emails should go>'   # optional
+
+# Email over SMTP (optional; without it no email is sent). For Gmail use an App Password, never the account password.
+$env:SMTP_USERNAME      = 'you@gmail.com'
+$env:SMTP_PASSWORD      = '<16-character app password>'
 
 # Preview, then create.
 az deployment group what-if -g tripmate-rg-3052003 -f infra/main.bicep -p infra/main.bicepparam
@@ -129,12 +132,12 @@ You can also run it by hand from the Actions tab (**Deploy to Azure > Run workfl
 2. Open the site address from the Bicep output (`https://<name>.azurestaticapps.net`), register, and sign in.
 3. Refresh a deep page such as a trip. It should not show a 404, and you should stay signed in.
 4. Upload a profile photo and a trip document, then look in the storage account's `uploads` container: the files should be there.
-5. Invite someone to a trip. The email comes from `DoNotReply@<generated>.azurecomm.net`; check Spam on the first try.
+5. Invite someone to a trip. The email comes from your SMTP address; check Spam on the first try.
 6. In Application Insights, open Live Metrics and Failures to see requests and errors.
 
 ## Cost (rough, per month)
 
-App Service B1 about 13 USD, Azure SQL S0 about 15 USD, Storage, Key Vault, Application Insights and email a few dollars together, Static Web Apps Free. About 30 to 40 USD in total. Prices change by region, so check the Azure pricing calculator.
+App Service B1 about 13 USD, Azure SQL S0 about 15 USD, Storage, Key Vault and Application Insights a few dollars together, Static Web Apps Free. About 30 to 40 USD in total. Prices change by region, so check the Azure pricing calculator.
 
 Delete everything when you are done testing: `az group delete -n tripmate-rg-3052003`. (Key Vault keeps its name for 7 days after deletion; purge it to reuse the name sooner.)
 
@@ -147,7 +150,7 @@ Delete everything when you are done testing: `az group delete -n tripmate-rg-305
 | Migration step fails to connect | The SQL firewall blocks the build agent. The workflow opens a temporary rule for the runner; check the sign-in identity has Contributor on the resource group. |
 | The deploy job cannot sign in to Azure | The three secrets are missing or wrong, or the federated credential subject does not match the repository and the `production` environment. |
 | Uploads work but vanish | `Storage:BlobServiceUri` is not set, so files are on the web server's disk. |
-| Email does not arrive | Check Spam; look for `Could not send email` in Application Insights logs; confirm the API has the "Communication and Email Service Owner" role on `tripmate-comms-3052003`. |
+| Email does not arrive | Check Spam; look for `Could not send email` in Application Insights logs; confirm `Email__Smtp__Host`, `Username` and `Password` are set on the web app and the password is a Gmail App Password (not the account password). |
 | First request is slow | The database or app was idle. The API warms the database on start. |
 
 ## Later
