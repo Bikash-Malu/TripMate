@@ -1,4 +1,6 @@
-# Deploys TripMate AI to Azure whenever main changes (and on demand from the Actions tab).
+# BRANCH COPY: deploys TripMate AI to the second Azure environment (resource group tripmate-rg-4062004)
+# whenever the deploy/azure-4062004 branch is pushed (and on demand from the Actions tab). main is not affected:
+# main keeps deploying to the original environment (suffix 3052003).
 # GitHub signs in to Azure with OIDC (no password stored). Everything else it needs is read from Azure at run time.
 #
 # Add three repository secrets once (Settings > Secrets and variables > Actions). They are identifiers, not passwords:
@@ -7,7 +9,7 @@ name: Deploy to Azure
 
 on:
   push:
-    branches: [main]
+    branches: [deploy/azure-4062004]
   workflow_dispatch:
 
 permissions:
@@ -15,20 +17,20 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-azure
+  group: deploy-azure-4062004
   cancel-in-progress: false # never stop a deployment half way
 
 env:
   DOTNET_NOLOGO: "true"
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
-  # Names created by infra/main.bicep (each ends in the unique suffix).
-  RESOURCE_GROUP: tripmate-rg-3052003
-  WEB_APP: tripmate-api-3052003
-  FUNCTION_APP: tripmate-func-3052003
-  STATIC_WEB_APP: tripmate-web-3052003
-  SQL_SERVER: tripmate-sql-3052003
-  KEY_VAULT: tripmate-kv-3052003
-  API_URL: https://tripmate-api-3052003.azurewebsites.net
+  # Names of the second environment (each ends in the unique suffix).
+  RESOURCE_GROUP: tripmate-rg-4062004
+  WEB_APP: tripmate-api-4062004
+  FUNCTION_APP: tripmate-func-4062004
+  STATIC_WEB_APP: tripmate-web-4062004
+  SQL_SERVER: tripmate-sql-4062004
+  KEY_VAULT: tripmate-kv-4062004
+  API_URL: https://tripmate-api-4062004.azurewebsites.net
 
 jobs:
   build:
