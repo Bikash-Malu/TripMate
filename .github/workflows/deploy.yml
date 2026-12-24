@@ -30,7 +30,8 @@ env:
   STATIC_WEB_APP: tripmate-web-4062004
   SQL_SERVER: tripmate-sql-4062004
   KEY_VAULT: tripmate-kv-4062004
-  API_URL: https://tripmate-api-4062004.azurewebsites.net
+  # Apps created in the portal get a unique address with a random part; this is the real one.
+  API_URL: https://tripmate-api-4062004-c3eqg2bvc0cuenej.centralindia-01.azurewebsites.net
 
 jobs:
   build:
