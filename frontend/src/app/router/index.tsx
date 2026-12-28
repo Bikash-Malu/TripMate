@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom'
 import { MainLayout } from '@/app/layouts/MainLayout'
+import { RootLayout } from '@/app/layouts/RootLayout'
 import { ForgotPasswordPage } from '@/features/auth/ForgotPasswordPage'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { RegisterPage } from '@/features/auth/RegisterPage'
@@ -23,16 +24,16 @@ import { BudgetPage } from '@/features/finance/BudgetPage'
 import { AcceptInvitationPage } from '@/features/members/AcceptInvitationPage'
 import { ProfilePage } from '@/features/profile/ProfilePage'
 
-export const routes: RouteObject[] = [
+const appRoutes: RouteObject[] = [
   {
     element: <PublicOnlyRoute />,
     children: [
-      { path: 'login', element: <LoginPage /> },
-      { path: 'register', element: <RegisterPage /> },
-      { path: 'forgot-password', element: <ForgotPasswordPage /> },
+      { path: 'login', element: <LoginPage />, handle: { title: 'Sign in' } },
+      { path: 'register', element: <RegisterPage />, handle: { title: 'Create account' } },
+      { path: 'forgot-password', element: <ForgotPasswordPage />, handle: { title: 'Forgot password' } },
     ],
   },
-  { path: 'reset-password', element: <ResetPasswordPage /> },
+  { path: 'reset-password', element: <ResetPasswordPage />, handle: { title: 'Reset password' } },
   {
     element: <ProtectedRoute />,
     children: [
@@ -40,29 +41,32 @@ export const routes: RouteObject[] = [
         element: <MainLayout />,
         children: [
           { index: true, element: <Navigate to="/dashboard" replace /> },
-          { path: 'dashboard', element: <DashboardPage /> },
-          { path: 'planner', element: <PlannerPage /> },
-          { path: 'trips/:tripId/itinerary', element: <ItineraryPage /> },
-          { path: 'trips', element: <TripsPage /> },
-          { path: 'trips/new', element: <TripFormPage /> },
-          { path: 'trips/:tripId', element: <TripDetailPage /> },
-          { path: 'trips/:tripId/expenses', element: <ExpensesPage /> },
-          { path: 'trips/:tripId/budget', element: <BudgetPage /> },
-          { path: 'trips/:tripId/documents', element: <DocumentsPage /> },
-          { path: 'trips/:tripId/analytics', element: <AnalyticsPage /> },
-          { path: 'trips/:tripId/assistant', element: <AssistantPage /> },
-          { path: 'trips/:tripId/edit', element: <TripFormPage /> },
-          { path: 'invitations/accept', element: <AcceptInvitationPage /> },
-          { path: 'favorites', element: <FavoritesPage /> },
-          { path: 'notifications', element: <NotificationsPage /> },
-          { path: 'profile', element: <ProfilePage /> },
-          { path: 'settings', element: <SettingsPage /> },
-          { path: '*', element: <NotFoundPage /> },
+          { path: 'dashboard', element: <DashboardPage />, handle: { title: 'Dashboard' } },
+          { path: 'planner', element: <PlannerPage />, handle: { title: 'AI Trip Planner' } },
+          { path: 'trips/:tripId/itinerary', element: <ItineraryPage />, handle: { title: 'Itinerary' } },
+          { path: 'trips', element: <TripsPage />, handle: { title: 'My Trips' } },
+          { path: 'trips/new', element: <TripFormPage />, handle: { title: 'New trip' } },
+          { path: 'trips/:tripId', element: <TripDetailPage />, handle: { title: 'Trip details' } },
+          { path: 'trips/:tripId/expenses', element: <ExpensesPage />, handle: { title: 'Expenses & settlement' } },
+          { path: 'trips/:tripId/budget', element: <BudgetPage />, handle: { title: 'Budget & payments' } },
+          { path: 'trips/:tripId/documents', element: <DocumentsPage />, handle: { title: 'Documents' } },
+          { path: 'trips/:tripId/analytics', element: <AnalyticsPage />, handle: { title: 'Trip analytics' } },
+          { path: 'trips/:tripId/assistant', element: <AssistantPage />, handle: { title: 'Trip assistant' } },
+          { path: 'trips/:tripId/edit', element: <TripFormPage />, handle: { title: 'Edit trip' } },
+          { path: 'invitations/accept', element: <AcceptInvitationPage />, handle: { title: 'Trip invitation' } },
+          { path: 'favorites', element: <FavoritesPage />, handle: { title: 'Favorites' } },
+          { path: 'notifications', element: <NotificationsPage />, handle: { title: 'Notifications' } },
+          { path: 'profile', element: <ProfilePage />, handle: { title: 'Profile' } },
+          { path: 'settings', element: <SettingsPage />, handle: { title: 'Settings' } },
+          { path: '*', element: <NotFoundPage />, handle: { title: 'Page not found' } },
         ],
       },
     ],
   },
 ]
+
+/** Every route sits under RootLayout, which keeps the browser tab title in step with the page. */
+export const routes: RouteObject[] = [{ element: <RootLayout />, children: appRoutes }]
 
 export const createAppRouter = () => createBrowserRouter(routes)
 
