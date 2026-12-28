@@ -1,6 +1,6 @@
 # Azure deployment (Phase 1)
 
-How TripMate AI runs on Azure, and how to set it up. The infrastructure is described in `infra/main.bicep`; the build and deploy pipeline is `.github/workflows/deploy.yml` (with `azure-pipelines.yml` as an alternative). The code is read from GitHub.
+How TripMate AI runs on Azure, and how to set it up. The infrastructure is described in `infra/main.bicep`; the build and deploy pipeline is `.github/workflows/deploy.yml`. The code is read from GitHub.
 
 ## What gets created
 
@@ -124,10 +124,6 @@ A push to `main` runs the **Deploy to Azure** workflow:
    5. Checks `/api/health` until the API answers.
 
 You can also run it by hand from the Actions tab (**Deploy to Azure > Run workflow**). The separate **CI** workflow still checks every pull request.
-
-### Alternative: Azure Pipelines
-
-`azure-pipelines.yml` does the same job with Azure DevOps. It is set to manual so it never deploys at the same time as GitHub. To use it instead: turn off `deploy.yml`, change `trigger` and `pr` in the file to `main`, create a service connection named `tripmate-azure`, an environment `tripmate-prod`, and a variable group `tripmate-secrets` with secrets `SQL_ADMIN_PASSWORD` (from user-secrets key `Azure:SqlAdminPassword`) and `SWA_DEPLOYMENT_TOKEN` (`az staticwebapp secrets list -n tripmate-web-3052003 --query properties.apiKey -o tsv`). A new Azure DevOps organization has no free build minutes until Microsoft grants them (https://aka.ms/azpipelines-parallelism-request).
 
 ## Step 4: Check it works
 

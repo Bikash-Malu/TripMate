@@ -13,7 +13,7 @@
 | 9 | Favorites and notifications | Done |
 | 10 | Documents, AI assistant, analytics (a map and place photos were built, then removed for speed) | Done |
 | 11 | QA: unit, integration, E2E (Playwright), security | Done |
-| 12 | GitLab CI and documentation review | Done |
+| 12 | Continuous integration (GitHub Actions) and documentation review | Done |
 
 Testing-Strategy and Security were written in phase 11; the User-Guide, CI and a documentation consistency check (`tools/check-docs.mjs`) in phase 12.
 

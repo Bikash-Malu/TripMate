@@ -40,6 +40,7 @@ builder.Services.RemoveAll<IEmailSender>(); builder.Services.AddSingleton<IEmail
 builder.Services.RemoveAll<IItineraryGenerator>(); builder.Services.AddSingleton<IItineraryGenerator, FakeGenerator>();
 builder.Services.RemoveAll<IFileStorage>(); builder.Services.AddSingleton<IFileStorage, MemoryStorage>();
 builder.Services.RemoveAll<ITripAssistant>(); builder.Services.AddSingleton<ITripAssistant, FakeAssistant>();
+builder.Services.RemoveAll<IPlaceLookup>(); builder.Services.AddSingleton<IPlaceLookup, FakePlaces>();
 
 var app = builder.Build();
 using (var scope = app.Services.CreateScope()) scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreated();
@@ -72,6 +73,13 @@ public sealed class MemoryStorage : IFileStorage
     public Task SaveAsync(string key, Stream content, CancellationToken ct) { using var ms = new MemoryStream(); content.CopyTo(ms); _files[key] = ms.ToArray(); return Task.CompletedTask; }
     public Task<Stream?> OpenAsync(string key, CancellationToken ct) => Task.FromResult<Stream?>(_files.TryGetValue(key, out var b) ? new MemoryStream(b) : null);
     public Task DeleteAsync(string key, CancellationToken ct) { _files.TryRemove(key, out _); return Task.CompletedTask; }
+}
+
+/// <summary>No place suggestions and no pictures, so the browser tests never call Photon or Wikipedia.</summary>
+public sealed class FakePlaces : IPlaceLookup
+{
+    public Task<IReadOnlyList<PlaceSuggestionDto>> SearchAsync(string query, CancellationToken ct) => Task.FromResult<IReadOnlyList<PlaceSuggestionDto>>([]);
+    public Task<PlaceImageDto?> FindImageAsync(string query, CancellationToken ct) => Task.FromResult<PlaceImageDto?>(null);
 }
 
 public sealed class FakeAssistant : ITripAssistant

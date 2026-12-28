@@ -24,7 +24,7 @@ API  ──►  Application  ──►  Domain
 - Rate limiting runs **after** authentication so per-user policies (`ai`, `invite`) see the caller.
 
 ## Tests and tooling
-`backend/tests`: Domain, Application, Infrastructure and API integration projects, plus `TripMateAI.E2EHost` (a test-only API for the browser tests). `frontend/src/**/*.test.tsx` are component tests and `frontend/e2e` the Playwright tests. See [Testing-Strategy.md](Testing-Strategy.md). `.gitlab-ci.yml` runs all of it; `tools/check-docs.mjs` checks that the docs match the code.
+`backend/tests`: Domain, Application, Infrastructure and API integration projects, plus `TripMateAI.E2EHost` (a test-only API for the browser tests). `frontend/src/**/*.test.tsx` are component tests and `frontend/e2e` the Playwright tests. See [Testing-Strategy.md](Testing-Strategy.md). `.github/workflows/ci.yml` runs all of it; `tools/check-docs.mjs` checks that the docs match the code.
 
 ## Frontend
 Feature-based folders (`src/features/*`), shared UI in `src/components`, app wiring in `src/app` (providers, router, layouts), a single Axios client in `src/services`, TanStack Query for server state, `@/` alias to `src/`.

@@ -40,7 +40,7 @@ cd frontend && npm run typecheck && npm run lint && npm test
 cd frontend && npx playwright install chromium && npm run test:e2e   # browser tests (start their own API and dev server)
 node tools/check-docs.mjs                                   # docs match the code
 ```
-`.gitlab-ci.yml` runs all of these; it needs no secrets.
+The GitHub Actions workflow `.github/workflows/ci.yml` runs all of these on every pull request and push to `main`; it needs no secrets.
 
 ## Status
 All twelve planned phases are complete: authentication, AI planner, trips, members and invitations, budget and payments, expenses and settlement, favorites and notifications, documents, AI assistant, analytics, tests and CI. See [docs/Development-Roadmap.md](docs/Development-Roadmap.md).

@@ -56,7 +56,7 @@ Gemini is billed by Google, so generation is rate limited per user (`RateLimitin
 `cd frontend && npx playwright install chromium && npm run test:e2e`. This starts a test-only API (`backend/tests/TripMateAI.E2EHost`, SQLite and fakes, port 5087) and the Vite dev server (port 5173) itself; stop any API or dev server already on those ports first, or it will reuse them. See [Testing-Strategy.md](Testing-Strategy.md).
 
 ## Continuous integration
-`.gitlab-ci.yml` at the repository root builds and tests the backend (with coverage), type-checks, lints, tests and builds the frontend, checks NuGet and npm packages for known vulnerabilities, checks the docs (`node tools/check-docs.mjs`) and runs the browser tests. It needs no secrets. To run the same checks locally: `dotnet test` in `backend`; `npm run typecheck && npm run lint && npm test` and `npm run test:e2e` in `frontend`; `node tools/check-docs.mjs` at the root.
+`.github/workflows/ci.yml` (GitHub Actions) builds and tests the backend (with coverage), type-checks, lints, tests and builds the frontend, checks NuGet and npm packages for known vulnerabilities, checks the docs (`node tools/check-docs.mjs`) and runs the browser tests. It needs no secrets. To run the same checks locally: `dotnet test` in `backend`; `npm run typecheck && npm run lint && npm test` and `npm run test:e2e` in `frontend`; `node tools/check-docs.mjs` at the root.
 
 ## Email
 Password-reset and trip-invitation emails are sent over SMTP. Until it is configured, nothing is delivered (Development only logs the message).

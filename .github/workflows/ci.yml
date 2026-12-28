@@ -1,4 +1,5 @@
-# Runs on every push and pull request to main.
+# Runs on every push and pull request to main: build, unit and integration tests with coverage, NuGet and npm
+# vulnerability checks, lint and type check, the docs check, and the browser tests.
 # Needs no secrets and no external services: every test uses fakes (see docs/Testing-Strategy.md).
 name: CI
 
@@ -32,14 +33,45 @@ jobs:
         run: dotnet restore
       - name: Build (warnings are errors)
         run: dotnet build --no-restore -c Release
-      - name: Test
-        run: dotnet test --no-build -c Release --logger "trx;LogFileName=results.trx" --results-directory ../test-results
+      - name: Test (with code coverage)
+        run: dotnet test --no-build -c Release --logger "trx;LogFileName=results.trx" --collect:"XPlat Code Coverage" --results-directory ../test-results
+      - name: Coverage report
+        run: |
+          dotnet tool install --global dotnet-reportgenerator-globaltool
+          export PATH="$PATH:$HOME/.dotnet/tools"
+          reportgenerator -reports:"../test-results/**/coverage.cobertura.xml" -targetdir:../coverage -reporttypes:"Cobertura;TextSummary;MarkdownSummaryGithub"
+          cat ../coverage/Summary.txt
+          cat ../coverage/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: backend-test-results
           path: test-results
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: coverage
+          retention-days: 14
+
+  backend-vulnerable-packages:
+    name: Backend (vulnerable NuGet packages)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore
+      - name: Check for known vulnerabilities (direct and indirect)
+        run: |
+          dotnet list package --vulnerable --include-transitive 2>&1 | tee vulnerable.txt
+          if grep -q "has the following vulnerable packages" vulnerable.txt; then echo "::error::Vulnerable NuGet packages found"; exit 1; fi
 
   frontend:
     name: Frontend (lint, type check, test, build)
@@ -69,6 +101,56 @@ jobs:
         with:
           name: frontend-dist
           path: frontend/dist
+          retention-days: 7
+
+  frontend-audit:
+    name: Frontend (npm audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      # Advisories appear without any code change, so this warns instead of blocking merges. Look at it weekly.
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high || echo "::warning::npm audit found advisories of high severity or above. Review them."
+
+  e2e:
+    name: Browser tests (Playwright)
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # Playwright starts the test API (backend/tests/TripMateAI.E2EHost, fake Gemini/email/places) and the Vite dev server itself.
+      - name: Run the browser tests
+        run: npx playwright test
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            frontend/playwright-report
+            frontend/test-results
           retention-days: 7
 
   docs:
