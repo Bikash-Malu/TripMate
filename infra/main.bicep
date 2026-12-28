@@ -73,6 +73,10 @@ param reminderTimeZone string = 'Asia/Kolkata'
 @description('When the invitation reminder runs: NCRONTAB "second minute hour day month weekday". Default is every day at 06:00.')
 param reminderSchedule string = '0 0 6 * * *'
 
+@description('Service Bus tier for the email queue. Basic is enough for a queue (a few cents a month); Standard (about 10 USD) only adds topics and more.')
+@allowed(['Basic', 'Standard'])
+param serviceBusSku string = 'Basic'
+
 // ---- names (human readable, each ending in the suffix) ----
 var logAnalyticsName = '${appName}-logs-${uniqueSuffix}'
 var appInsightsName = '${appName}-insights-${uniqueSuffix}'
@@ -83,6 +87,8 @@ var sqlDatabaseName = '${appName}-db-${uniqueSuffix}'
 var planName = '${appName}-plan-${uniqueSuffix}'
 var webAppName = '${appName}-api-${uniqueSuffix}'
 var functionAppName = '${appName}-func-${uniqueSuffix}'
+var serviceBusName = '${appName}-bus-${uniqueSuffix}'
+var serviceBusFqdn = '${serviceBusName}.servicebus.windows.net'
 var staticWebAppName = '${appName}-web-${uniqueSuffix}'
 var actionGroupName = '${appName}-alerts-${uniqueSuffix}'
 
@@ -93,6 +99,9 @@ var storageBlobDataContributorRole = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var storageBlobDataOwnerRole = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
 var storageQueueDataContributorRole = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
 var storageTableDataContributorRole = '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3'
+// Email queue: the API may only send to it, the function may only receive from it.
+var serviceBusDataSenderRole = '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
+var serviceBusDataReceiverRole = '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
 
 // ---- monitoring ----
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
@@ -255,6 +264,8 @@ var baseSettings = [
   { name: 'Auth__RefreshCookieSameSite', value: 'None' }
   { name: 'Storage__BlobServiceUri', value: storage.properties.primaryEndpoints.blob }
   { name: 'Storage__Container', value: uploadsContainer.name }
+  // With this set the API only queues emails; the function sends them. Remove it to send directly from the API again.
+  { name: 'ServiceBus__FullyQualifiedNamespace', value: serviceBusFqdn }
 ]
 
 resource webApp 'Microsoft.Web/sites@2023-12-01' = {
@@ -274,6 +285,47 @@ resource webApp 'Microsoft.Web/sites@2023-12-01' = {
       healthCheckPath: '/api/health'
       appSettings: concat(baseSettings, corsSettings, smtpSettings)
     }
+  }
+}
+
+// ---- email queue: the API puts emails here, a function sends them (retries, then dead-letter) ----
+resource serviceBus 'Microsoft.ServiceBus/namespaces@2021-11-01' = {
+  name: serviceBusName
+  location: location
+  sku: { name: serviceBusSku, tier: serviceBusSku }
+  properties: {
+    disableLocalAuth: true // no access keys exist: only managed identities (and people with a role) can use it
+  }
+}
+
+resource emailQueue 'Microsoft.ServiceBus/namespaces/queues@2021-11-01' = {
+  parent: serviceBus
+  name: 'email'
+  properties: {
+    maxDeliveryCount: 5 // a failing email is tried 5 times, then moved to the dead-letter queue
+    lockDuration: 'PT1M'
+    defaultMessageTimeToLive: 'P1D' // an email still undelivered after a day is no longer useful
+    deadLetteringOnMessageExpiration: true
+  }
+}
+
+resource apiSendsEmail 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: emailQueue
+  name: guid(emailQueue.id, webApp.id, serviceBusDataSenderRole)
+  properties: {
+    principalId: webApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', serviceBusDataSenderRole)
+  }
+}
+
+resource functionReceivesEmail 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: emailQueue
+  name: guid(emailQueue.id, functionApp.id, serviceBusDataReceiverRole)
+  properties: {
+    principalId: functionApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', serviceBusDataReceiverRole)
   }
 }
 
@@ -299,6 +351,9 @@ resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
           { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsights.properties.ConnectionString }
           { name: 'WEBSITE_TIME_ZONE', value: reminderTimeZone }
           { name: 'ReminderSchedule', value: reminderSchedule }
+          // The queue the SendEmail function listens to. Deliberately NOT ServiceBus__FullyQualifiedNamespace (that one makes the
+          // API queue mail), so the function always sends over SMTP itself and can never queue its own mail in a loop.
+          { name: 'ServiceBusConnection__fullyQualifiedNamespace', value: serviceBusFqdn }
           { name: 'ConnectionStrings__DefaultConnection', value: '@Microsoft.KeyVault(SecretUri=${sqlConnectionSecret.properties.secretUri})' }
           { name: 'Jwt__SigningKey', value: '@Microsoft.KeyVault(SecretUri=${jwtSecret.properties.secretUri})' }
           { name: 'Frontend__BaseUrl', value: empty(customFrontendOrigin) ? siteOrigin : customFrontendOrigin } // link in the reminder
@@ -496,7 +551,37 @@ resource slowAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
 }
 
 // ---- what the pipeline and the docs need ----
+// Emails that failed all 5 attempts wait in the dead-letter queue: tell someone.
+resource deadLetterAlert 'Microsoft.Insights/metricAlerts@2018-03-01' = {
+  name: '${appName}-email-deadletter-alert-${uniqueSuffix}'
+  location: 'global'
+  properties: {
+    description: 'An email could not be delivered after 5 attempts and is waiting in the dead-letter queue.'
+    severity: 2
+    enabled: true
+    scopes: [serviceBus.id]
+    evaluationFrequency: 'PT5M'
+    windowSize: 'PT5M'
+    criteria: {
+      'odata.type': 'Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria'
+      allOf: [
+        {
+          name: 'DeadLetteredEmails'
+          criterionType: 'StaticThresholdCriterion'
+          metricName: 'DeadletteredMessages'
+          metricNamespace: 'Microsoft.ServiceBus/namespaces'
+          operator: 'GreaterThan'
+          threshold: 0
+          timeAggregation: 'Maximum'
+        }
+      ]
+    }
+    actions: [{ actionGroupId: actionGroup.id }]
+  }
+}
+
 output webAppName string = webApp.name
+output serviceBusName string = serviceBus.name
 output functionAppName string = functionApp.name
 output apiUrl string = 'https://${webApp.properties.defaultHostName}'
 output staticWebAppName string = staticWebApp.name

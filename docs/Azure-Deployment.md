@@ -14,6 +14,7 @@ Every name ends in `3052003` so it is unique across Azure. Everything lives in o
 | Storage account + `uploads` container | `tripmatestorage3052003` | Profile photos and trip documents |
 | Key Vault | `tripmate-kv-3052003` | Database connection string, JWT signing key, Gemini key |
 | Function App (timer, same plan) | `tripmate-func-3052003` | Every day at 06:00 emails people who have not answered a trip invitation (see below) |
+| Service Bus (Basic), queue `email` | `tripmate-bus-3052003` | Emails wait here until a function sends them, with retries (see below) |
 | Log Analytics + Application Insights | `tripmate-logs-3052003`, `tripmate-insights-3052003` | Logs, traces, metrics |
 | Alerts, action group, health check | `tripmate-alerts-3052003` and others | Email when the API is down, erroring or slow |
 
@@ -21,13 +22,14 @@ Every name ends in `3052003` so it is unique across Azure. Everything lives in o
 Browser -> Static Web App (site)
         -> App Service (API) -> Azure SQL
                              -> Blob Storage      (managed identity, no key)
-                             -> SMTP server (e.g. Gmail) ........ invitation and reset emails
+                             -> Service Bus queue "email" ........ invitation and reset emails
+                                  -> Function App (SendEmail) -> SMTP server (e.g. Gmail)
                              -> Key Vault          (secrets via Key Vault references)
                              -> Application Insights
 GitHub (push to main) -> GitHub Actions -> build, test, migrate database, deploy API and site
 ```
 
-The API uses its own managed identity for Blob Storage and Key Vault, so there is no storage key anywhere. The secrets are the database password, the JWT signing key, the Gemini key and the SMTP password, and they live in Key Vault. Email goes out over ordinary SMTP (Gmail by default), the same way it does on your computer.
+The API uses its own managed identity for Blob Storage and Key Vault, so there is no storage key anywhere. The secrets are the database password, the JWT signing key, the Gemini key and the SMTP password, and they live in Key Vault. Email goes out over ordinary SMTP (Gmail by default), the same way it does on your computer; in Azure the API queues each email and the `SendEmail` function sends it (see "Email queue" below).
 
 ## How the app switches between local and Azure
 
@@ -146,9 +148,22 @@ You can also run it by hand from the Actions tab (**Deploy to Azure > Run workfl
 - **Safety:** it never runs on start-up or deploy (`RunOnStartup = false`); one failed address does not stop the others. It runs on the existing App Service plan, so it adds no cost, and it uses its own managed identity for Key Vault and the storage account (no keys).
 - **Check:** Function App > Functions > InvitationReminder > Monitor, or in Application Insights search for "Invitation reminder run". To test now, Function App > Functions > InvitationReminder > Code + Test > Test/Run (this sends real emails to people with open invitations).
 
+## Email queue (Service Bus)
+
+Without the queue the API sends each email itself, while the person waits, and a Gmail hiccup loses the email. With it, the API drops the email on a queue and answers at once; the `SendEmail` function (in `TripMateAI.Functions`) picks it up and sends it over SMTP.
+
+- **Retries:** a failed send is tried again by Service Bus, 5 times in all, then moved to the **dead-letter queue** instead of being lost. A message that is not a complete email, or has a malformed address, goes to the dead-letter queue at once (retrying cannot fix it).
+- **Alert:** `tripmate-email-deadletter-alert-3052003` goes to the action group when anything reaches the dead-letter queue. To look at it: Service Bus namespace > Queues > email > Service Bus Explorer > Dead-letter.
+- **Expiry:** an email not delivered after one day is dropped to the dead-letter queue as well; an old invitation reminder is no use.
+- **No keys:** the namespace has local (key) authentication turned off. The API's identity is **Azure Service Bus Data Sender** and the function's is **Data Receiver**, both only on the `email` queue.
+- **The switch:** the API setting `ServiceBus__FullyQualifiedNamespace` turns queuing on. Delete it and the API sends directly again (nothing else changes). The function has a different setting, `ServiceBusConnection__fullyQualifiedNamespace`, on purpose: the function always sends over SMTP itself and can never queue its own mail in a loop.
+- **Locally:** with no Service Bus setting nothing changes: SMTP if configured, otherwise the message is only logged.
+- **What changes for users:** the API now answers before the email is sent, so a failed delivery shows up later (dead-letter alert), not as an error on the invitation request. The queue holds the invitation link until it is sent; only the two identities above can read it.
+- **Rollout:** run the Bicep step first (it creates the namespace, queue, roles and settings), then push the code. If the new API is live before the new function, emails simply wait in the queue until the function is published (up to a day).
+
 ## Cost (rough, per month)
 
-App Service B1 about 13 USD, Azure SQL S0 about 15 USD, Storage, Key Vault and Application Insights a few dollars together, Static Web Apps Free. About 30 to 40 USD in total. Prices change by region, so check the Azure pricing calculator.
+App Service B1 about 13 USD, Azure SQL S0 about 15 USD, Service Bus Basic a few cents, Storage, Key Vault and Application Insights a few dollars together, Static Web Apps Free. About 30 to 40 USD in total. Prices change by region, so check the Azure pricing calculator.
 
 Delete everything when you are done testing: `az group delete -n tripmate-rg-3052003`. (Key Vault keeps its name for 7 days after deletion; purge it to reuse the name sooner.)
 

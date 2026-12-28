@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
+using Azure.Identity;
+using Azure.Messaging.ServiceBus;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using TripMateAI.Application.Interfaces;
 using TripMateAI.Infrastructure.Auth;
 using TripMateAI.Infrastructure.Common;
@@ -25,9 +28,19 @@ public static class DependencyInjection
             .ValidateOnStart();
         services.AddSingleton<IPasswordHasher, IdentityPasswordHasher>();
         services.AddSingleton<ITokenService, TokenService>();
-        // Real email only when an SMTP host is configured; otherwise nothing is sent (Development logs the message instead).
+        // Email. Real mail goes over SMTP when a host is configured; otherwise nothing is sent (Development logs the message instead).
+        // When a Service Bus namespace is configured (Azure), the API only queues the email and a function sends it with retries.
         services.Configure<SmtpOptions>(config.GetSection(SmtpOptions.Section));
-        if (!string.IsNullOrWhiteSpace(config[$"{SmtpOptions.Section}:Host"])) services.AddSingleton<IEmailSender, SmtpEmailSender>();
+        var smtp = !string.IsNullOrWhiteSpace(config[$"{SmtpOptions.Section}:Host"]);
+        if (smtp) services.AddSingleton<SmtpEmailSender>(); // also used directly by the queue consumer
+        if (!string.IsNullOrWhiteSpace(config[$"{ServiceBusOptions.Section}:FullyQualifiedNamespace"]))
+        {
+            services.Configure<ServiceBusOptions>(config.GetSection(ServiceBusOptions.Section));
+            // Signs in with the app's managed identity (or your az login when run locally): no connection string or key.
+            services.AddSingleton(sp => new ServiceBusClient(sp.GetRequiredService<IOptions<ServiceBusOptions>>().Value.FullyQualifiedNamespace, new DefaultAzureCredential()));
+            services.AddSingleton<IEmailSender, QueuedEmailSender>();
+        }
+        else if (smtp) services.AddSingleton<IEmailSender>(sp => sp.GetRequiredService<SmtpEmailSender>());
         else services.AddSingleton<IEmailSender, NullEmailSender>();
         services.Configure<GeminiOptions>(config.GetSection(GeminiOptions.Section));
         services.AddHttpClient<IItineraryGenerator, GeminiItineraryGenerator>((sp, c) =>

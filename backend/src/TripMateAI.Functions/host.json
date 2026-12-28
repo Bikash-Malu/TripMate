@@ -5,5 +5,10 @@
       "samplingSettings": { "isEnabled": true, "excludedTypes": "Request" }
     },
     "logLevel": { "default": "Information", "Microsoft": "Warning" }
+  },
+  "extensions": {
+    "serviceBus": {
+      "maxConcurrentCalls": 4
+    }
   }
 }

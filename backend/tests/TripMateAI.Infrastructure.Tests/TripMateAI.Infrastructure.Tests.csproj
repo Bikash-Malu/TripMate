@@ -24,6 +24,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TripMateAI.Infrastructure\TripMateAI.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\TripMateAI.Functions\TripMateAI.Functions.csproj" />
   </ItemGroup>
 
 </Project>
